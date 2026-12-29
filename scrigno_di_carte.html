@@ -1,0 +1,1223 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Scrigno di Carte</title>
+<style>
+  :root { --bg:#100d17; --panel:#1b1726; --line:#352e48; --text:#efeaf8; --muted:#a49cb8; --gold:#f5c542; --leg:#f97316; }
+  * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+  html { background:var(--bg); -webkit-text-size-adjust:100%; }
+  html:fullscreen { overflow-y:auto; }
+  body { color:var(--text); font:14px/1.4 system-ui,-apple-system,Roboto,sans-serif; max-width:480px; margin:0 auto; }
+  button { font:inherit; font-weight:700; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-height:44px; cursor:pointer; touch-action:manipulation; }
+  button:active { transform:scale(.97); }
+  button:disabled { opacity:.4; }
+  .primary { background:linear-gradient(180deg,#f0c85a,#b98716); color:#1a1200; border-color:#ffdf7e; }
+  .hidden { display:none !important; }
+  .muted { color:var(--muted); }
+
+  header { position:sticky; top:0; z-index:5; background:rgba(16,13,23,.97); border-bottom:1px solid var(--line); padding:calc(8px + env(safe-area-inset-top)) 12px 8px; display:flex; align-items:center; gap:8px; }
+  header h1 { font-size:17px; color:var(--gold); flex:1; white-space:nowrap; }
+  .gold { font-weight:800; color:var(--gold); white-space:nowrap; }
+  #btn-fs { padding:0; width:44px; display:flex; align-items:center; justify-content:center; }
+
+  main { padding:12px 12px calc(84px + env(safe-area-inset-bottom)); }
+  nav { position:fixed; bottom:0; left:50%; transform:translateX(-50%); width:100%; max-width:480px; display:grid; grid-template-columns:repeat(4,1fr); gap:6px; padding:8px 8px calc(8px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); z-index:5; }
+  nav button.active { border-color:var(--gold); color:var(--gold); }
+
+  /* Pacchetto */
+  #pack-zone { display:flex; flex-direction:column; align-items:center; gap:14px; text-align:center; padding-top:10px; }
+  .pack { width:200px; height:290px; border-radius:16px; border:2px solid #d9a93a; background:linear-gradient(150deg,#4c2a86,#24134a 55%,#5b1f4f); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; box-shadow:0 10px 30px rgba(0,0,0,.6); position:relative; overflow:hidden; }
+  .pack::before { content:""; position:absolute; inset:-60% -20%; background:linear-gradient(115deg,transparent 40%,rgba(255,255,255,.22) 50%,transparent 60%); animation:shine 2.6s linear infinite; }
+  .pack b { font-size:19px; color:var(--gold); }
+  .pack .big { font-size:74px; }
+  .pack.tearing { animation:tear .5s ease-in forwards; }
+  @keyframes shine { from{transform:translateX(-70%)} to{transform:translateX(70%)} }
+  @keyframes tear { 25%{transform:rotate(-5deg) scale(1.05)} 55%{transform:rotate(5deg) scale(1.1)} 100%{transform:scale(1.4);opacity:0} }
+
+  /* Carte */
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:10px; width:100%; }
+  .card { position:relative; aspect-ratio:5/7; border-radius:13px; border:2px solid #6b6483; background:linear-gradient(170deg,#2a2439,#17131f); padding:8px; display:flex; flex-direction:column; align-items:center; justify-content:space-between; text-align:center; cursor:pointer; min-width:0; }
+  .card .type { font-size:10px; font-weight:800; letter-spacing:.6px; text-transform:uppercase; color:var(--muted); }
+  .card .art { font-size:52px; line-height:1; }
+  .card .name { font-weight:800; font-size:13px; line-height:1.2; overflow-wrap:anywhere; }
+  .card .stat { font-size:13px; font-weight:800; }
+  .card.legendary { border-color:var(--leg); background:linear-gradient(170deg,#4a2410,#1d120d); box-shadow:0 0 14px rgba(249,115,22,.5); }
+  .card.legendary .type, .card.legendary .name { color:#ffb470; }
+  .card.opened .art { filter:grayscale(1); opacity:.5; }
+  .card.back { background:repeating-linear-gradient(45deg,#2c1d52 0 8px,#24173f 8px 16px); border-color:#d9a93a; justify-content:center; font-size:46px; }
+  .card.flip { animation:flip .35s ease-out; }
+  @keyframes flip { from{transform:rotateY(90deg)} to{transform:rotateY(0)} }
+  .new { position:absolute; top:-6px; right:-4px; background:#22c55e; color:#052e13; font-size:10px; font-weight:900; border-radius:99px; padding:2px 7px; }
+  #reveal { grid-template-columns:1fr 1fr; }
+  #reveal .card:last-child:nth-child(odd) { grid-column:1 / -1; width:calc(50% - 5px); justify-self:center; }
+
+  /* Inventario */
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  .chips button { min-height:36px; padding:5px 11px; font-size:12px; border-radius:99px; }
+  .chips button.active { background:var(--gold); color:#1a1200; border-color:var(--gold); }
+  #summary { font-size:12px; margin-bottom:10px; }
+  .backup { margin-top:18px; border-top:1px solid var(--line); padding-top:12px; display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .backup p { grid-column:1/-1; font-size:12px; }
+
+  /* Dettaglio */
+  #modal { position:fixed; inset:0; z-index:20; background:rgba(0,0,0,.85); display:flex; align-items:center; justify-content:center; padding:18px; overflow-y:auto; }
+  .box { width:100%; max-width:340px; display:flex; flex-direction:column; align-items:center; gap:12px; margin:auto; text-align:center; }
+  .box > .card { width:220px; cursor:default; }
+  .box > .card .art { font-size:80px; }
+  .box .grid .card { cursor:default; }
+  #warning { background:#4a1d1d; color:#ffc2c2; padding:8px 12px; font-size:12px; }
+  .value { font-size:11px; font-weight:700; color:var(--gold); }
+  .card .art { font-size:46px; }
+  .card.gone { visibility:hidden; }
+  .actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; width:100%; }
+  .danger { background:#3d181c; border-color:#7c2d32; color:#ff9fa4; }
+  #bulk button { width:100%; margin-bottom:10px; }
+  nav button { font-size:12px; padding:8px 4px; position:relative; }
+  nav button.dot::after { content:""; position:absolute; top:5px; right:6px; width:9px; height:9px; border-radius:50%; background:#22c55e; }
+  .pack.empty { filter:grayscale(1); opacity:.45; }
+  .pack.empty::before { display:none; }
+  .pack b { text-align:center; }
+  #offer { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:24px 16px; display:flex; flex-direction:column; align-items:center; gap:10px; text-align:center; }
+  #offer .art { font-size:72px; line-height:1.1; }
+  .card.adventure { border-color:#2dd4bf; background:linear-gradient(170deg,#0f3b39,#101c22); box-shadow:0 0 12px rgba(45,212,191,.4); }
+  .card.adventure .type, .card.adventure .name { color:#7ff0e0; }
+  .story { width:100%; text-align:left; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; }
+  .story p { margin-top:6px; line-height:1.5; }
+  .story.complete { border-color:#2dd4bf; }
+  .dur { position:relative; width:100%; height:15px; border-radius:6px; background:#0c0a12; overflow:hidden; font-size:10px; font-weight:800; line-height:15px; flex-shrink:0; }
+  .dur i { position:absolute; left:0; top:0; bottom:0; background:#2f7d4f; }
+  .dur.low i { background:#b4373c; }
+  .dur span { position:relative; }
+  .card .art { font-size:40px; }
+  .card.gilded { border:4px double var(--gold); box-shadow:0 0 16px rgba(245,197,66,.6); }
+  .panel { width:100%; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; margin-top:12px; display:flex; flex-direction:column; gap:8px; text-align:center; }
+  .panel .big { font-size:56px; line-height:1.1; }
+  .box > .panel.story { margin-top:0; }
+  .story button { width:100%; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🃏 Scrigno di Carte</h1>
+  <span class="gold">🪙 <span id="gold">0</span></span>
+  <button id="btn-fs" aria-label="Schermo intero"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</header>
+<div id="warning" class="hidden">⚠️ Questo browser non riesce a salvare: le carte andranno perse chiudendo il gioco. Apri il file con Chrome.</div>
+
+<main>
+  <section id="view-packs">
+    <div id="pack-zone">
+      <b id="title-line" style="color:var(--gold)"></b>
+      <div class="pack" id="pack"><span class="big">✨</span><b>Pacchetto del giorno</b><span>5 carte casuali</span></div>
+      <div class="grid hidden" id="reveal"></div>
+      <button class="primary" id="btn-open">Scarta il pacchetto gratis</button>
+      <div class="muted" id="hint"></div>
+    </div>
+  </section>
+
+  <section id="view-games" class="hidden">
+    <h2 style="margin-bottom:10px">🎲 Giochi</h2>
+    <div id="games"></div>
+  </section>
+
+  <section id="view-shop" class="hidden">
+    <h2 style="margin-bottom:4px">🏪 Negozio</h2>
+    <p class="muted" style="margin-bottom:12px">Ogni giorno una sola offerta, scelta a caso.</p>
+    <div id="offer"></div>
+    <div id="store"></div>
+  </section>
+
+  <section id="view-inv" class="hidden">
+    <div class="chips" id="type-chips"></div>
+    <div class="chips" id="rarity-chips"></div>
+    <div class="muted" id="summary"></div>
+    <button id="btn-adventures" style="width:100%;margin-bottom:10px">📖 Le 10 Avventure</button>
+    <div id="bulk"></div>
+    <div class="grid" id="inv-grid"></div>
+    <button id="btn-more" class="hidden" style="width:100%;margin-top:12px">Mostra altre carte</button>
+    <div class="backup">
+      <p class="muted">Salva ogni tanto una copia di riserva: serve se cancelli i dati del browser o cambi telefono.</p>
+      <button id="btn-export">⬇️ Esporta copia</button>
+      <button id="btn-import">⬆️ Ripristina</button>
+      <input type="file" id="file" accept=".json,application/json" class="hidden">
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button id="nav-packs" class="active">🎁 Pacchetti</button>
+  <button id="nav-games">🎲 Giochi</button>
+  <button id="nav-shop">🏪 Negozio</button>
+  <button id="nav-inv">🎒 Zaino (<span id="count">0</span>)</button>
+</nav>
+
+<div id="modal" class="hidden"><div class="box" id="modal-box"></div></div>
+
+<script>
+(function () {
+  const KEY = "scrigno_di_carte_v1";
+  const PAGE = 40;
+  const TYPES = {
+    weapon: { label: "Arma", plural: "Armi" },
+    armor:  { label: "Armatura", plural: "Armature" },
+    enemy:  { label: "Nemico", plural: "Nemici" },
+    chest:  { label: "Cassa", plural: "Casse" },
+    lore:   { label: "Lore", plural: "Lore" }
+  };
+  // [icona, nome]
+  const CATALOG = {
+    weapon: {
+      normal: [["🗡️","Daga arrugginita"],["⚔️","Spade gemelle"],["🏹","Arco da caccia"],["🪓","Ascia del boscaiolo"],["🔨","Martello da guerra"],["🔱","Tridente del pescatore"],["🗡️","Stiletto del ladro"],["🪄","Bacchetta di nocciolo"]],
+      legendary: [["⚔️","Lama dell'Alba"],["🏹","Arco dei Mille Venti"],["🔨","Maglio del Tuono"],["🪓","Mietitrice di Re"],["🪄","Scettro delle Stelle"],["🔱","Tridente degli Abissi"]]
+    },
+    armor: {
+      normal: [["🪖","Elmo di ferro"],["🛡️","Scudo di legno"],["🥾","Stivali di cuoio"],["🧤","Guanti da fabbro"],["🦺","Corpetto imbottito"],["🧥","Mantello logoro"],["🛡️","Brocchiere ammaccato"],["👖","Gambali di maglia"]],
+      legendary: [["👑","Corona del Re Sepolto"],["🛡️","Egida del Drago"],["🧥","Manto delle Ombre"],["🥾","Passi del Vento"],["🧤","Pugni del Titano"],["🪖","Elmo del Primo Cavaliere"]]
+    },
+    enemy: {
+      normal: [["👺","Goblin predone"],["💀","Scheletro guerriero"],["🕷️","Ragno delle grotte"],["🐺","Lupo affamato"],["🦇","Pipistrello gigante"],["🐀","Ratto delle fogne"],["🧟","Zombi errante"],["🐍","Vipera di palude"]],
+      legendary: [["🐉","Drago di Brace"],["☠️","Lich Eterno"],["🐙","Kraken del Pozzo"],["👹","Signore degli Orchi"],["🦂","Imperatrice Scorpione"],["👻","Spettro del Sovrano"]]
+    },
+    chest: {
+      normal: [["📦","Cassa di legno"],["🧰","Cassetta rinforzata"],["📦","Baule polveroso"]],
+      legendary: [["💎","Forziere Reale"],["🏺","Urna degli Antichi"],["🎁","Scrigno del Drago"]]
+    }
+  };
+
+  // ---------- Avventure: 10 personaggi, ognuno con 1 arma, 2 armature e 1 storia ----------
+  const ADVENTURE_CHANCE = 0.12;
+  const ADVENTURES = [
+    { id: "ilde", hero: "Ilde la Cartografa", icon: "🧭",
+      weapon: ["🗡️", "Compasso affilato di Ilde"], armor: [["🧥", "Cappotto delle mille tasche"], ["🥾", "Scarponi della Cartografa"]],
+      story: "Ilde disegnava mappe di luoghi che il giorno dopo cambiavano forma. Un mattino sul foglio comparve una porta che lei non aveva tracciato. La attraversò con il compasso in pugno. Da allora, nelle taverne arrivano mappe senza mittente, con un solo avvertimento: non fidarti della terza scala." },
+    { id: "bruno", hero: "Bruno Mezzacampana", icon: "🔔",
+      weapon: ["🔨", "Batacchio di Bruno"], armor: [["🪖", "Elmo di bronzo fuso"], ["🛡️", "Scudo mezza campana"]],
+      story: "Campanaro di un borgo di confine, Bruno suonò l'allarme finché la campana si spaccò. Il villaggio si salvò, lui perse l'udito. Con metà del bronzo fece uno scudo. Dice di sentire ancora un rintocco, uno solo, poco prima che arrivi il pericolo." },
+    { id: "nerea", hero: "Nerea dei Fondali", icon: "🐚",
+      weapon: ["🔱", "Fiocina di corallo"], armor: [["🦺", "Corpetto di squame"], ["👑", "Diadema di perle nere"]],
+      story: "Pescata in una rete quando era neonata, Nerea crebbe senza mai imparare ad annegare. Quando il porto cominciò a sprofondare scese a parlare con ciò che tirava da sotto. Risalì dopo sette giorni. Il porto è ancora lì, ma ogni anno lei deve tornare giù." },
+    { id: "osvaldo", hero: "Ser Osvaldo il Tardivo", icon: "⏳",
+      weapon: ["⚔️", "Spada dell'ultimo minuto"], armor: [["🛡️", "Scudo mai lucidato"], ["🧤", "Guanti spaiati"]],
+      story: "Osvaldo arrivò in ritardo a tutte le battaglie della sua vita, compresa quella in cui caddero i suoi compagni. Giurò di non mancare più. Continuò a tardare, ma sempre di quel tanto che basta per trovare il nemico stanco e gli amici ancora in piedi." },
+    { id: "vesna", hero: "Vesna l'Erborista", icon: "🌿",
+      weapon: ["🪓", "Falcetto d'argento"], armor: [["🧥", "Scialle di ortiche"], ["🧤", "Guanti da raccolta"]],
+      story: "Vesna curò il re da un veleno che nessun medico sapeva nominare. Lo riconobbe subito: la ricetta era sua, rubata anni prima. Il re la volle a corte, lei preferì il bosco. Di notte qualcuno bussa ancora per chiederle il rimedio, o la dose." },
+    { id: "tancredi", hero: "Tancredi senza Ombra", icon: "🌘",
+      weapon: ["🗡️", "Pugnale del crepuscolo"], armor: [["🧥", "Mantello senz'ombra"], ["👖", "Gambali del silenzio"]],
+      story: "Per pagare un debito, Tancredi vendette la propria ombra a un mercante. Scoprì presto di poter passare davanti alle guardie senza essere notato, e anche davanti a sua figlia. Ora ruba solo una cosa: cerca la bottega dove l'ombra è esposta in un barattolo." },
+    { id: "amara", hero: "Amara Forgiaviva", icon: "🔥",
+      weapon: ["🔨", "Maglio della forgia viva"], armor: [["🦺", "Grembiule di ferro"], ["🪖", "Maschera da fabbra"]],
+      story: "La fucina di Amara non si spegne da quando ci nacque dentro una scintilla parlante. Insieme forgiano lame che rifiutano di ferire gli innocenti. I signori della guerra le pagano oro e le riportano indietro furiosi. Amara non rimborsa nessuno." },
+    { id: "pietro", hero: "Fra Pietro dei Corvi", icon: "🐦‍⬛",
+      weapon: ["🪄", "Bastone dei nidi"], armor: [["🧥", "Saio di piume"], ["🥾", "Sandali del pellegrino"]],
+      story: "Durante la carestia, Pietro divise il suo ultimo pane con un corvo. L'inverno dopo ne arrivarono trecento, ciascuno con un chicco nel becco. Il frate sa tutto ciò che i corvi vedono, ed è per questo che tre baroni vorrebbero vederlo muto." },
+    { id: "lisandra", hero: "Lisandra la Domatrice", icon: "🐲",
+      weapon: ["🏹", "Arco a fune di Lisandra"], armor: [["🛡️", "Scaglia del primo drago"], ["🧤", "Bracciali da addestramento"]],
+      story: "Lisandra non ha mai domato un drago: ne ha allevato uno, trovato in un uovo tiepido. Lo chiamava Briciola. Quando Briciola diventò grande quanto una cattedrale, l'esercito le ordinò di ucciderlo. Lei rispose salendogli in groppa." },
+    { id: "orso", hero: "Orso il Guardiano", icon: "🐻",
+      weapon: ["🪓", "Ascia della soglia"], armor: [["🪖", "Elmo del Guardiano"], ["🦺", "Pelliccia di guardia"]],
+      story: "Da quarant'anni Orso sorveglia una porta in fondo a una miniera. Nessuno gli ha detto cosa ci sia dietro, e lui non ha chiesto. Ultimamente qualcuno dall'altra parte bussa con garbo e lo chiama per nome, con la voce di sua madre." }
+  ];
+
+  // Pagine del Cronista: il seguito delle storie
+  const SEQUELS = {
+    ilde: "Oltre la porta, Ilde trovò la sala dove le mappe vengono disegnate prima che i luoghi esistano. Il posto del cartografo era vuoto. Lei si sedette, e da allora evita di tracciare la terza scala.",
+    bruno: "Una notte Bruno sentì due rintocchi invece di uno. Capì che l'altra metà della campana era stata rifusa da qualcuno che ora la suonava contro di lui.",
+    nerea: "Al settimo viaggio, la cosa sul fondo le disse il suo vero nome. Nerea risalì senza rispondere. Da quel giorno il porto trema a ogni alta marea.",
+    osvaldo: "Il giorno in cui arrivò in anticipo, Osvaldo non trovò nessuno. Si sedette ad aspettare il nemico e, per la prima volta, ebbe il tempo di avere paura.",
+    vesna: "Il ladro della sua ricetta era il medico di corte. Vesna gli mandò in regalo il rimedio, senza dire la dose.",
+    tancredi: "Trovò il barattolo, ma era vuoto. L'ombra se n'era andata da sola, a casa sua, a tenere compagnia alla figlia.",
+    amara: "La scintilla un giorno chiese di uscire. Amara forgiò per lei una lanterna che non si chiude a chiave, e la scintilla, per ora, è rimasta.",
+    pietro: "I baroni misero taglie sui corvi. La mattina seguente trecento sacchetti di monete erano sul davanzale del frate, insieme ai loro segreti.",
+    lisandra: "Briciola e Lisandra volarono oltre l'ultima carta di Ilde. Ogni primavera un'ombra enorme passa sul villaggio e lascia cadere un sacco di mele.",
+    orso: "Orso rispose alla voce: sua madre non lo chiamava mai con garbo. Il bussare smise. Ricominciò la notte dopo, con la sua stessa voce.",
+  };
+
+  const adventureOf = (card) => ADVENTURES.find((a) => a.id === card.adv);
+
+  // Le 4 carte di un'avventura
+  function adventurePieces(a) {
+    return [
+      { adv: a.id, type: "lore", icon: a.icon, name: a.hero },
+      { adv: a.id, type: "weapon", icon: a.weapon[0], name: a.weapon[1] },
+      ...a.armor.map(([icon, name]) => ({ adv: a.id, type: "armor", icon, name }))
+    ];
+  }
+
+  const owns = (piece) => state.cards.some((c) => c.adv === piece.adv && c.name === piece.name);
+
+  const $ = (id) => document.getElementById(id);
+  const rand = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+  const pick = (list) => list[Math.floor(Math.random() * list.length)];
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+
+  // ---------- Salvataggio ----------
+  const fresh = () => ({ gold: 0, packs: 0, cards: [] });
+
+  function validCard(c) {
+    return c && TYPES[c.type] && typeof c.name === "string" && typeof c.icon === "string";
+  }
+  function validSave(s) {
+    return s && Array.isArray(s.cards) && s.cards.every(validCard) && Number.isFinite(s.gold);
+  }
+  function load() {
+    try {
+      const s = JSON.parse(localStorage.getItem(KEY));
+      return validSave(s) ? s : fresh();
+    } catch (e) { return fresh(); }
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); }
+    catch (e) { $("warning").classList.remove("hidden"); }
+  }
+
+  let state = load();
+  let typeFilter = "all", rarityFilter = "all", shown = PAGE;
+
+  // ---------- Carte ----------
+  const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+  // Ogni pezzo ha la stessa probabilità, che tu lo abbia già o no
+  function makeAdventureCard() {
+    const piece = pick(ADVENTURES.flatMap(adventurePieces));
+    const card = { id: newId(), legendary: false, ...piece };
+    if (card.type === "weapon") card.atk = rand(25, 40);
+    if (card.type === "armor") card.def = rand(18, 32);
+    return card;
+  }
+
+  function makeCard(legendaryChance = 0.08, forcedType = null) {
+    if (!forcedType && Math.random() < ADVENTURE_CHANCE) return makeAdventureCard();
+    const r = Math.random();
+    const type = forcedType || (r < 0.29 ? "weapon" : r < 0.58 ? "armor" : r < 0.85 ? "enemy" : "chest");
+    const legendary = Math.random() < legendaryChance;
+    const [icon, name] = pick(CATALOG[type][legendary ? "legendary" : "normal"]);
+    const card = { id: newId(), type, legendary, icon, name };
+    if (type === "weapon") card.atk = legendary ? rand(40, 70) : rand(5, 20);
+    if (type === "armor") card.def = legendary ? rand(30, 55) : rand(3, 16);
+    if (type === "enemy") {
+      card.atk = legendary ? rand(35, 65) : rand(4, 18);
+      card.hp = legendary ? rand(200, 400) : rand(20, 80);
+    }
+    if (type === "chest") card.opened = false;
+    return card;
+  }
+
+  function statText(c) {
+    const n = (v) => Number(v) || 0;
+    if (c.type === "lore") return "📖 Storia";
+    if (c.type === "weapon") return "⚔️ " + boost(c, "atk");
+    if (c.type === "armor") return "🛡️ " + boost(c, "def");
+    if (c.type === "enemy") return "⚔️ " + n(c.atk) + "  ❤️ " + n(c.hp);
+    return c.opened ? "Aperta" : "Da aprire";
+  }
+
+  // Il valore dipende da tipo, statistiche e rarità
+  function fullValue(c) {
+    const n = (v) => Number(v) || 0;
+    let value;
+    if (c.type === "chest") value = c.opened ? 2 : c.legendary ? 150 : 20;
+    else if (c.adv) value = c.type === "lore" ? 60 : (5 + n(c.atk) + n(c.def)) * 2;
+    else {
+      value = c.type === "weapon" ? 5 + n(c.atk)
+        : c.type === "armor" ? 5 + n(c.def)
+        : 5 + Math.round(n(c.atk) / 2 + n(c.hp) / 8);
+      if (c.legendary) value *= 4;
+    }
+    return Math.round(value * (1 + 0.2 * lvlOf(c)));
+  }
+  // Una carta rovinata vale meno
+  function cardValue(c) {
+    return Math.round(fullValue(c) * (0.5 + 0.5 * durOf(c) / 100));
+  }
+
+  // Doppioni normali: di ogni nome resta la copia di maggior valore. Le casse chiuse non si toccano.
+  function duplicates() {
+    const best = new Map();
+    const extra = [];
+    state.cards
+      .filter((c) => !c.legendary && !(c.type === "chest" && !c.opened) && !locked(c) && !c.gilded && !lvlOf(c))
+      .sort((a, b) => cardValue(b) - cardValue(a))
+      .forEach((c) => {
+        const key = c.type + "|" + c.name;
+        if (best.has(key)) extra.push(c);
+        else best.set(key, c);
+      });
+    return extra;
+  }
+
+  function removeCards(ids, gold) {
+    state.cards = state.cards.filter((c) => !ids.has(c.id));
+    state.gold += gold;
+    save();
+    document.querySelectorAll("#reveal [data-id]").forEach((el) => {
+      if (ids.has(el.dataset.id)) el.classList.add("gone");
+    });
+    $("modal").classList.add("hidden");
+    renderAll();
+  }
+
+  // Il primo tocco chiede conferma, il secondo esegue
+  function confirmButton(label, className, action) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.className = className;
+    let armed = false;
+    b.addEventListener("click", () => {
+      if (armed) return action();
+      armed = true;
+      b.textContent = "Tocca ancora per confermare";
+      setTimeout(() => { armed = false; b.textContent = label; }, 3000);
+    });
+    return b;
+  }
+
+  function cardEl(card, isNew) {
+    const el = document.createElement("div");
+    el.className = "card" + (card.legendary ? " legendary" : "") + (card.adv ? " adventure" : "") + (card.opened ? " opened" : "") + (card.gilded ? " gilded" : "");
+    el.dataset.id = card.id;
+    el.innerHTML =
+      `<div class="type">${TYPES[card.type].label}${card.legendary ? " ★ Leggendaria" : ""}${card.adv ? " ✦ Avventura" : ""}</div>` +
+      `<div class="art">${esc(card.icon)}</div>` +
+      `<div class="name">${esc(card.name)}</div>` +
+      `<div class="stat">${statText(card)}</div>` +
+      `<div class="value">Valore 🪙 ${cardValue(card)}</div>` +
+      (card.type === "chest" ? "" : `<div class="dur${durOf(card) <= 35 ? " low" : ""}"><i style="width:${Number(durOf(card))}%"></i><span>${lvlOf(card) ? "Liv. " + lvlOf(card) + " • " : ""}${locked(card) ? "In viaggio" : "Durata " + Number(durOf(card)) + "%"}</span></div>`) +
+      (isNew ? `<span class="new">NUOVA</span>` : "");
+    return el;
+  }
+
+  const vibrate = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} };
+
+  // ---------- Appuntamenti giornalieri ----------
+  const SHOP_PACK_SIZE = 3;
+  const SHOP_PACK_PRICE = 100;
+
+  function today() {
+    const d = new Date();
+    return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+  }
+  const freeAvailable = () => state.freeDay !== today();
+
+  // L'offerta del negozio si estrae al primo accesso della giornata
+  function refreshShop() {
+    if (state.shop && state.shop.day === today()) return;
+    state.shop = { day: today(), type: Math.random() < 0.5 ? "pack" : "chest", done: false };
+    // Un giocatore nuovo viene salvato alla prima azione, per non sovrascrivere nulla all'avvio
+    if (state.cards.length || state.packs || state.gold) save();
+  }
+
+  // ---------- Pacchetti ----------
+  let busy = false;
+  let hidden = 0;
+
+  function revealCards(count, guaranteed) {
+    busy = true;
+    const known = new Set(state.cards.map((c) => c.name));
+    const cards = Array.from({ length: count }, () => makeCard());
+    if (guaranteed) cards[count - 1] = makeAdventureCard();
+    // Le carte vengono salvate subito: chiudendo durante l'animazione non si perde nulla
+    state.cards.push(...cards);
+    state.packs += 1;
+    save();
+
+    $("reveal").classList.add("hidden");
+    $("pack").classList.remove("hidden", "empty");
+    $("pack").classList.add("tearing");
+    $("btn-open").disabled = true;
+    vibrate(40);
+
+    setTimeout(() => {
+      $("pack").classList.add("hidden");
+      $("pack").classList.remove("tearing");
+      const reveal = $("reveal");
+      reveal.innerHTML = "";
+      reveal.classList.remove("hidden");
+      hidden = cards.length;
+      cards.forEach((card) => {
+        const back = document.createElement("div");
+        back.className = "card back";
+        back.textContent = "❔";
+        back.addEventListener("click", () => {
+          const front = cardEl(card, !known.has(card.name));
+          front.classList.add("flip");
+          front.addEventListener("click", () => showCard(card.id));
+          back.replaceWith(front);
+          if (card.legendary || card.adv) vibrate([80, 60, 160]);
+          hidden -= 1;
+          updatePackButton();
+        });
+        reveal.appendChild(back);
+      });
+      busy = false;
+      updatePackButton();
+      renderHeader();
+    }, 500);
+  }
+
+  function openFreePack() {
+    if (busy || hidden > 0 || !freeAvailable()) return;
+    state.freeDay = today();
+    revealCards(5);
+  }
+
+  function updatePackButton() {
+    if (busy) return;
+    const btn = $("btn-open");
+    const free = freeAvailable();
+    btn.disabled = hidden === 0 && !free;
+    btn.textContent = hidden > 0 ? "Scopri tutte" : free ? "Scarta il pacchetto gratis" : "Torna domani";
+    $("hint").textContent = hidden > 0 ? "Tocca le carte per girarle"
+      : free ? "Il tuo pacchetto di oggi ti aspetta" : "Hai già aperto il pacchetto gratis di oggi";
+    const showPack = hidden === 0 && (free || $("reveal").classList.contains("hidden"));
+    $("pack").classList.toggle("hidden", !showPack);
+    $("pack").classList.toggle("empty", !free);
+    if (showPack) $("reveal").classList.add("hidden");
+  }
+
+  function onPackButton() {
+    if (hidden > 0) document.querySelectorAll("#reveal .back").forEach((b) => b.click());
+    else openFreePack();
+  }
+
+  // ---------- Negozio ----------
+  function renderShop() {
+    refreshShop();
+    const box = $("offer");
+    const offer = state.shop;
+    box.innerHTML = offer.type === "pack"
+      ? `<div class="art">🎁</div><h3>Pacchetto da ${SHOP_PACK_SIZE} carte</h3><p class="muted">Prezzo: 🪙 ${SHOP_PACK_PRICE}</p>`
+      : `<div class="art">📦</div><h3>Cassa in regalo</h3><p class="muted">Chiusa: la apri dall'inventario</p>`;
+    const btn = document.createElement("button");
+    btn.className = "primary";
+    if (offer.done) {
+      btn.textContent = offer.type === "pack" ? "Acquistato. Torna domani" : "Ritirata. Torna domani";
+      btn.disabled = true;
+    } else if (offer.type === "pack") {
+      const short = SHOP_PACK_PRICE - state.gold;
+      btn.textContent = short > 0 ? `Ti mancano 🪙 ${short}` : `Compra per 🪙 ${SHOP_PACK_PRICE}`;
+      btn.disabled = short > 0;
+      btn.addEventListener("click", buyPack);
+    } else {
+      btn.textContent = "🎁 Ritira la cassa";
+      btn.addEventListener("click", claimChest);
+    }
+    box.appendChild(btn);
+  }
+
+  // Se la pagina è rimasta aperta oltre mezzanotte, l'offerta vecchia non è più valida
+  function offerStillValid() {
+    if (state.shop.day === today()) return !state.shop.done;
+    renderAll();
+    return false;
+  }
+
+  function buyPack() {
+    if (busy || !offerStillValid() || state.gold < SHOP_PACK_PRICE) return;
+    state.gold -= SHOP_PACK_PRICE;
+    state.shop.done = true;
+    hidden = 0;
+    showView("packs");
+    revealCards(SHOP_PACK_SIZE);
+    renderHeader();
+  }
+
+  function claimChest() {
+    if (!offerStillValid()) return;
+    const chest = makeCard(0.1, "chest");
+    state.cards.push(chest);
+    state.shop.done = true;
+    save();
+    vibrate(40);
+    renderAll();
+    showCard(chest.id);
+  }
+
+  // ---------- Casse ----------
+  function openChest(card, golden) {
+    if (card.opened) return;
+    card.opened = true;
+    let loot = [], gold = 0;
+    if (Math.random() < (card.legendary ? 0.5 : 0.65)) {
+      gold = card.legendary ? rand(150, 400) : rand(10, 60);
+      if (golden) gold = gold * 3 + 100;
+      state.gold += gold;
+    } else {
+      const count = (card.legendary ? rand(2, 3) : rand(1, 2)) + (golden ? 2 : 0);
+      loot = Array.from({ length: count }, () => makeCard(golden ? 0.35 : card.legendary ? 0.3 : 0.1));
+      state.cards.push(...loot);
+    }
+    save();
+    vibrate(card.legendary ? [60, 50, 120] : 40);
+    renderAll();
+
+    const box = $("modal-box");
+    box.innerHTML = `<div style="font-size:56px">${gold ? "🪙" : "🎉"}</div>` +
+      `<h2>${gold ? `+${gold} monete d'oro!` : `Hai trovato ${loot.length} ${loot.length > 1 ? "carte" : "carta"}!`}</h2>`;
+    if (loot.length) {
+      const grid = document.createElement("div");
+      grid.className = "grid";
+      loot.forEach((c) => grid.appendChild(cardEl(c)));
+      box.appendChild(grid);
+    }
+    addClose(box);
+    $("modal").classList.remove("hidden");
+  }
+
+  // ---------- Dettaglio ----------
+  function addClose(box) {
+    const close = document.createElement("button");
+    close.textContent = "Chiudi";
+    close.addEventListener("click", () => $("modal").classList.add("hidden"));
+    box.appendChild(close);
+  }
+
+  function showCard(id) {
+    const card = state.cards.find((c) => c.id === id);
+    if (!card) return;
+    const box = $("modal-box");
+    box.innerHTML = "";
+    box.appendChild(cardEl(card));
+    const adventure = adventureOf(card);
+    if (adventure) {
+      const text = document.createElement("div");
+      text.className = "story";
+      text.innerHTML = card.type === "lore"
+        ? `<b>${adventure.hero}</b><p>${adventure.story}</p>`
+        : `<p>Appartiene a <b>${adventure.hero}</b></p>`;
+      box.appendChild(text);
+    }
+    if (card.type === "chest" && !card.opened) {
+      const btn = document.createElement("button");
+      btn.className = "primary";
+      btn.textContent = "🔓 Apri la cassa";
+      btn.addEventListener("click", () => openChest(card));
+      box.appendChild(btn);
+    }
+    if (locked(card)) {
+      addClose(box);
+      $("modal").classList.remove("hidden");
+      return;
+    }
+    cardServices(box, card);
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    actions.appendChild(confirmButton(`🪙 Vendi per ${cardValue(card)}`, "primary", () => removeCards(new Set([card.id]), cardValue(card))));
+    actions.appendChild(confirmButton("🗑️ Butta via", "danger", () => removeCards(new Set([card.id]), 0)));
+    box.appendChild(actions);
+    addClose(box);
+    $("modal").classList.remove("hidden");
+  }
+
+  // ---------- Collezione avventure ----------
+  function showAdventures() {
+    const box = $("modal-box");
+    box.innerHTML = "<h2>✦ Le Avventure</h2>";
+    ADVENTURES.forEach((a) => {
+      const pieces = adventurePieces(a);
+      const have = pieces.filter(owns).length;
+      const row = document.createElement("div");
+      row.className = "story" + (have === 4 ? " complete" : "");
+      row.innerHTML = `<b>${a.icon} ${a.hero}</b> <span class="muted">${have}/4${have === 4 ? " • Completa!" : ""}</span>` +
+        pieces.map((p) => `<div class="${owns(p) ? "" : "muted"}">${owns(p) ? "✅" : "▫️"} ${TYPES[p.type].label}: ${owns(p) ? p.name : "???"}</div>`).join("") +
+        (owns(pieces[0]) ? `<p>${a.story}</p>` : "");
+      const pages = state.pages || [];
+      if (pages.includes(a.id)) row.insertAdjacentHTML("beforeend", `<p>📜 <i>${SEQUELS[a.id]}</i></p>`);
+      else if (have === 4) row.appendChild(actionButton("📜 Pagina del Cronista (🪙 500)", "", () => {
+        if (!spend(500)) return;
+        state.pages = [...pages, a.id];
+        save();
+        renderAll();
+        showAdventures();
+      }, state.gold < 500));
+      box.appendChild(row);
+    });
+    addClose(box);
+    $("modal").classList.remove("hidden");
+    $("modal").scrollTop = 0;
+  }
+
+  // ---------- Inventario ----------
+  const rarityOf = (c) => c.legendary ? "legendary" : c.adv ? "adventure" : "normal";
+  const RARITY_ORDER = { normal: 0, adventure: 1, legendary: 2 };
+
+  function chips(id, options, current, onPick) {
+    $(id).innerHTML = "";
+    options.forEach(([value, label]) => {
+      const b = document.createElement("button");
+      b.textContent = label;
+      if (value === current) b.className = "active";
+      b.addEventListener("click", () => { onPick(value); shown = PAGE; renderInventory(); });
+      $(id).appendChild(b);
+    });
+  }
+
+  function renderInventory() {
+    chips("type-chips", [["all", "Tutte"], ...Object.entries(TYPES).map(([k, t]) => [k, t.plural])], typeFilter, (v) => typeFilter = v);
+    chips("rarity-chips", [["all", "Ogni rarità"], ["normal", "Normali"], ["adventure", "✦ Avventure"], ["legendary", "★ Leggendarie"]], rarityFilter, (v) => rarityFilter = v);
+
+    const got = ADVENTURES.flatMap(adventurePieces).filter(owns).length;
+    $("btn-adventures").textContent = `📖 Le 10 Avventure (${got}/40)`;
+
+    // Leggendarie in cima, poi le più recenti
+    const list = state.cards
+      .filter((c) => (typeFilter === "all" || c.type === typeFilter) &&
+        (rarityFilter === "all" || rarityFilter === rarityOf(c)))
+      .reverse()
+      .sort((a, b) => RARITY_ORDER[rarityOf(b)] - RARITY_ORDER[rarityOf(a)]);
+
+    const closed = state.cards.filter((c) => c.type === "chest" && !c.opened).length;
+    const legends = state.cards.filter((c) => c.legendary).length;
+    const worth = state.cards.reduce((n, c) => n + cardValue(c), 0);
+    $("summary").textContent = `${list.length} carte mostrate • ${legends} leggendarie in tutto • ${closed} casse da aprire • collezione da 🪙 ${worth}`;
+
+    const bulk = $("bulk");
+    bulk.innerHTML = "";
+    const extra = duplicates();
+    if (extra.length) {
+      const total = extra.reduce((n, c) => n + cardValue(c), 0);
+      bulk.appendChild(confirmButton(`Vendi ${extra.length} doppioni non leggendari per 🪙 ${total}`, "", () =>
+        removeCards(new Set(extra.map((c) => c.id)), total)));
+    }
+
+    const grid = $("inv-grid");
+    grid.innerHTML = "";
+    list.slice(0, shown).forEach((card) => {
+      const el = cardEl(card);
+      el.addEventListener("click", () => showCard(card.id));
+      grid.appendChild(el);
+    });
+    if (!list.length) grid.innerHTML = `<p class="muted" style="grid-column:1/-1">Nessuna carta qui. Scarta qualche pacchetto!</p>`;
+    $("btn-more").classList.toggle("hidden", list.length <= shown);
+  }
+
+  function renderHeader() {
+    $("gold").textContent = state.gold;
+    $("count").textContent = state.cards.length;
+    refreshShop();
+    $("nav-packs").classList.toggle("dot", freeAvailable());
+    $("nav-shop").classList.toggle("dot", !state.shop.done);
+    $("nav-games").classList.toggle("dot", !dailyGame().done || !!(state.expedition && state.expedition.day !== today()));
+    const title = TITLES[(Number(state.titles) || 0) - 1];
+    $("title-line").textContent = title ? "👑 " + title[0] : "";
+  }
+  function renderAll() {
+    renderHeader();
+    renderInventory();
+    renderShop();
+    renderStore();
+    renderGames();
+  }
+
+  function showView(name) {
+    ["packs", "games", "shop", "inv"].forEach((v) => {
+      $("view-" + v).classList.toggle("hidden", v !== name);
+      $("nav-" + v).classList.toggle("active", v === name);
+    });
+    if (name === "inv") renderInventory();
+    if (name === "shop") { renderShop(); renderStore(); }
+    if (name === "games") renderGames();
+    if (name === "packs") updatePackButton();
+    window.scrollTo(0, 0);
+  }
+
+  // ---------- Copia di riserva ----------
+  $("btn-export").addEventListener("click", () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(state)], { type: "application/json" }));
+    a.download = "scrigno_di_carte_copia.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $("btn-import").addEventListener("click", () => $("file").click());
+  $("file").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!validSave(data)) throw new Error("formato");
+      if (!confirm(`Sostituire l'inventario attuale (${state.cards.length} carte) con la copia (${data.cards.length} carte)?`)) return;
+      state = { ...data, packs: Number(data.packs) || 0, freeDay: state.freeDay, shop: state.shop, game: state.game, expeditionDay: state.expeditionDay };
+      save();
+      renderAll();
+      updatePackButton();
+    } catch (err) {
+      alert("Questo file non è una copia valida di Scrigno di Carte.");
+    }
+  });
+
+  // ---------- Durabilità, forza e valore ----------
+  const durOf = (c) => Number.isFinite(c.dur) ? c.dur : 100;
+  const lvlOf = (c) => Number(c.lvl) || 0;
+  const boost = (c, stat) => Math.round((Number(c[stat]) || 0) * (1 + 0.15 * lvlOf(c)));
+  const power = (c) => c.type === "weapon" ? boost(c, "atk") : c.type === "armor" ? boost(c, "def")
+    : c.type === "enemy" ? (Number(c.atk) || 0) + Math.round((Number(c.hp) || 0) / 5) : 20;
+  const locked = (c) => !!(state.expedition && state.expedition.ids.includes(c.id));
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // Più il nemico è forte rispetto alla carta, più la carta si consuma
+  const wearFor = (enemy, mine, base, max) => clamp(Math.round(base * enemy / Math.max(1, mine)), 6, max);
+
+  function applyWear(list) {
+    const lines = [], broken = new Set();
+    list.forEach(([card, wear]) => {
+      card.dur = durOf(card) - wear;
+      if (card.dur <= 0) {
+        broken.add(card.id);
+        lines.push(`💥 <b>${esc(card.name)}</b> si è rotta per sempre`);
+      } else lines.push(`${esc(card.icon)} ${esc(card.name)}: −${wear} (resta ${card.dur}%)`);
+    });
+    state.cards = state.cards.filter((c) => !broken.has(c.id));
+    return lines.join("<br>");
+  }
+
+  const repairCost = (c) => Math.max(5, Math.ceil(fullValue(c) * (100 - durOf(c)) / 100 * 0.6));
+  const forgeCost = (c) => [120, 250, 450][lvlOf(c)];
+
+  function spend(cost) {
+    if (state.gold < cost) return false;
+    state.gold -= cost;
+    return true;
+  }
+
+  function message(title, html) {
+    const box = $("modal-box");
+    box.innerHTML = `<h2>${title}</h2><div class="story">${html}</div>`;
+    addClose(box);
+    $("modal").classList.remove("hidden");
+  }
+
+  function actionButton(label, className, action, disabled) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.className = className || "";
+    b.disabled = !!disabled;
+    b.addEventListener("click", action);
+    return b;
+  }
+
+  function panel(parent, html) {
+    const el = document.createElement("div");
+    el.className = "panel";
+    el.innerHTML = html;
+    parent.appendChild(el);
+    return el;
+  }
+
+  // ---------- Scelta delle carte ----------
+  function pickCards(title, slots, note, onDone) {
+    const chosen = [];
+    const box = $("modal-box");
+    function draw() {
+      const scroll = $("modal").scrollTop;
+      box.innerHTML = `<h2>${title}</h2>`;
+      let ready = true;
+      slots.forEach((slot, i) => {
+        if (!chosen[i]) ready = false;
+      });
+      const next = slots.findIndex((s, i) => !chosen[i]);
+      const head = panel(box, slots.map((s, i) =>
+        `<div>${i + 1}. ${s.label}: ${chosen[i] ? `<b>${esc(chosen[i].name)}</b>` : "<span class='muted'>da scegliere</span>"}</div>`).join("") +
+        (note ? `<p class="muted">${note(chosen)}</p>` : ""));
+      head.classList.add("story");
+      box.appendChild(actionButton("✅ Conferma", "primary", () => { $("modal").classList.add("hidden"); onDone(chosen); }, !ready));
+      box.appendChild(actionButton("Annulla", "", () => $("modal").classList.add("hidden")));
+      if (chosen.some(Boolean)) box.appendChild(actionButton("↺ Ricomincia la scelta", "", () => { chosen.length = 0; draw(); }));
+      if (next >= 0) {
+        const list = state.cards
+          .filter((c) => slots[next].filter(c) && !locked(c) && !chosen.includes(c))
+          .sort((a, b) => power(b) - power(a) || durOf(b) - durOf(a));
+        const grid = document.createElement("div");
+        grid.className = "grid";
+        list.slice(0, 60).forEach((card) => {
+          const el = cardEl(card);
+          el.addEventListener("click", () => { chosen[next] = card; draw(); $("modal").scrollTop = 0; });
+          grid.appendChild(el);
+        });
+        box.appendChild(grid);
+      }
+      $("modal").scrollTop = scroll;
+    }
+    draw();
+    $("modal").classList.remove("hidden");
+    $("modal").scrollTop = 0;
+  }
+
+  // ---------- Gioco del giorno ----------
+  const GAMES = ["arena", "duel", "merchant", "quiz"];
+  const dayNumber = () => { const d = new Date(); return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000); };
+  const usable = (type) => state.cards.filter((c) => c.type === type && !locked(c)).sort((a, b) => power(b) - power(a));
+  const sum = (list) => list.reduce((n, c) => n + power(c), 0);
+  const around = (value, min, max) => Math.round(value * (min + Math.random() * (max - min)));
+
+  function dailyGame() {
+    if (!state.game || state.game.day !== today()) {
+      state.game = { day: today(), type: GAMES[dayNumber() % GAMES.length], done: false, retried: false, data: null };
+    }
+    return state.game;
+  }
+
+  // La sfida si prepara quando ci sono abbastanza carte, in proporzione alla tua forza
+  function prepareGame(game) {
+    if (game.data) return true;
+    if (game.type === "arena") {
+      const w = usable("weapon"), a = usable("armor");
+      if (!w.length || a.length < 2) return false;
+      const [icon, name] = pick(CATALOG.enemy[Math.random() < 0.3 ? "legendary" : "normal"]);
+      game.data = { icon, name, power: Math.max(20, around(sum([w[0], a[0], a[1]]), 0.6, 1.1)), weak: pick(["normal", "adventure", "legendary"]), hint: false };
+    } else if (game.type === "duel") {
+      const e = usable("enemy");
+      if (e.length < 3) return false;
+      game.data = { foes: e.slice(0, 3).map((c) => {
+        const [icon, name] = pick(CATALOG.enemy.normal);
+        return { icon, name, power: Math.max(8, around(power(c), 0.65, 1.15)) };
+      }).sort(() => Math.random() - 0.5) };
+    } else if (game.type === "merchant") {
+      const wanted = [];
+      ["armor", "weapon", "enemy"].forEach((type) => {
+        const owned = usable(type).filter((c) => !c.legendary && !c.adv);
+        const [icon, name] = owned.length ? (({ icon, name }) => [icon, name])(pick(owned)) : pick(CATALOG[type].normal);
+        wanted.push({ type, icon, name });
+      });
+      game.data = { wanted };
+    } else {
+      const hero = pick(ADVENTURES);
+      let clue = pick(hero.story.split(/(?<=\.)\s+/).filter((s) => s.length > 40));
+      hero.hero.split(" ").filter((w) => w.length > 3).forEach((w) => { clue = clue.split(w).join("___"); });
+      const options = [hero.id];
+      while (options.length < 3) {
+        const other = pick(ADVENTURES).id;
+        if (!options.includes(other)) options.push(other);
+      }
+      game.data = { answer: hero.id, clue, options: options.sort(() => Math.random() - 0.5) };
+    }
+    save();
+    return true;
+  }
+
+  function finishGame(won, title, html) {
+    const game = state.game;
+    game.done = true;
+    game.won = won;
+    save();
+    renderAll();
+    message(title, html);
+  }
+
+  function arenaReward(foe) {
+    if (Math.random() < 0.25) {
+      state.cards.push(makeCard(0.1, "chest"));
+      return "Premio: una <b>cassa</b> 📦";
+    }
+    const gold = 50 + Math.round(foe.power / 2);
+    state.gold += gold;
+    return `Premio: <b>🪙 ${gold}</b>`;
+  }
+
+  function fightArena(chosen) {
+    const game = state.game, foe = game.data;
+    if (game.day !== today() || game.done) return renderAll();
+    const [weapon, a1, a2] = chosen;
+    const set = weapon.adv && a1.adv === weapon.adv && a2.adv === weapon.adv && a1.name !== a2.name;
+    const weak = rarityOf(weapon) === foe.weak;
+    const base = sum(chosen);
+    const total = Math.round(base * (set ? 1.35 : 1) * (weak ? 1.3 : 1));
+    const mine = around(total, 0.88, 1.12);
+    const won = mine >= foe.power;
+    const wear = applyWear(chosen.map((c) => [c, wearFor(foe.power, base, 18, 40)]));
+    const extra = (set ? "✨ Potere del set completo: +35%<br>" : "") + (weak ? "🎯 Punto debole colpito: +30%<br>" : "");
+    finishGame(won, won ? "🏆 Vittoria!" : "💀 Sconfitta",
+      `${extra}La tua forza: <b>${mine}</b> contro <b>${foe.power}</b><br>${won ? arenaReward(foe) : "Nessun premio."}<p>${wear}</p>`);
+  }
+
+  function fightDuel(chosen) {
+    const game = state.game;
+    if (game.day !== today() || game.done) return renderAll();
+    let wins = 0;
+    const rows = chosen.map((card, i) => {
+      const foe = game.data.foes[i];
+      const mine = around(power(card), 0.85, 1.15);
+      const ok = mine >= foe.power;
+      if (ok) wins++;
+      return `${ok ? "✅" : "❌"} ${esc(card.name)} <b>${mine}</b> contro ${foe.icon} ${foe.name} <b>${foe.power}</b>`;
+    });
+    const won = wins >= 2;
+    const wear = applyWear(chosen.map((c, i) => [c, wearFor(game.data.foes[i].power, power(c), 14, 35)]));
+    if (won) state.gold += 90;
+    finishGame(won, won ? "🏆 Duello vinto!" : "💀 Duello perso", `${rows.join("<br>")}<p>${won ? "Premio: <b>🪙 90</b>" : "Nessun premio."}</p><p>${wear}</p>`);
+  }
+
+  function merchantCards(wanted) {
+    const taken = [];
+    wanted.forEach((w) => {
+      const match = state.cards
+        .filter((c) => c.type === w.type && c.name === w.name && !c.legendary && !c.adv && !c.gilded && !locked(c) && !taken.includes(c))
+        .sort((a, b) => cardValue(a) - cardValue(b))[0];
+      taken.push(match || null);
+    });
+    return taken;
+  }
+
+  function renderGame(root) {
+    const game = dailyGame();
+    const names = { arena: "⚔️ Arena del giorno", duel: "🃏 Duello a tre round", merchant: "📜 La richiesta del mercante", quiz: "📖 Di chi è la storia?" };
+    const box = panel(root, `<h3>${names[game.type]}</h3>`);
+    if (game.done) {
+      box.insertAdjacentHTML("beforeend", `<p class="muted">${game.won ? "Completato!" : "Non è andata."} Domani c'è un altro gioco.</p>`);
+      if (!game.won && !game.retried && (game.type === "arena" || game.type === "duel")) {
+        box.appendChild(actionButton("🔁 Rivincita (🪙 50)", "", () => {
+          if (game.day !== today() || !spend(50)) return renderAll();
+          game.done = false;
+          game.retried = true;
+          save();
+          renderAll();
+        }, state.gold < 50));
+      }
+      return;
+    }
+    if (!prepareGame(game)) {
+      box.insertAdjacentHTML("beforeend", `<p class="muted">${game.type === "arena" ? "Ti servono 1 arma e 2 armature." : "Ti servono 3 carte Nemico."}</p>`);
+      return;
+    }
+    const data = game.data;
+    if (game.type === "arena") {
+      const weakNames = { normal: "le armi normali", adventure: "le armi Avventura", legendary: "le armi leggendarie" };
+      box.insertAdjacentHTML("beforeend", `<div class="big">${data.icon}</div><p><b>${data.name}</b> • forza ${data.power}</p>
+        <p class="muted">Arma + 2 armature. Con i tre pezzi dello stesso personaggio hai +35%.</p>
+        ${data.hint ? `<p>🎯 Teme ${weakNames[data.weak]} (+30%)</p>` : ""}`);
+      if (!data.hint) {
+        box.appendChild(actionButton("🔍 Indizio (🪙 30)", "", () => {
+          if (!spend(30)) return;
+          data.hint = true;
+          save();
+          renderAll();
+        }, state.gold < 30));
+      }
+      box.appendChild(actionButton("Scegli le carte", "primary", () => pickCards("Arena", [
+        { label: "Arma", filter: (c) => c.type === "weapon" },
+        { label: "Armatura", filter: (c) => c.type === "armor" },
+        { label: "Armatura", filter: (c) => c.type === "armor" }
+      ], (chosen) => {
+        const all = chosen.filter(Boolean);
+        return all.length === 3 ? `Forza ${sum(all)} (prima dei bonus). Usura: −${wearFor(data.power, sum(all), 18, 40)}% a ogni carta.` : `Nemico: ${data.power}`;
+      }, fightArena)));
+    } else if (game.type === "duel") {
+      box.insertAdjacentHTML("beforeend", `<div class="big">❔❔❔</div><p class="muted">3 nemici coperti, forza totale ${data.foes.reduce((n, f) => n + f.power, 0)}. Scegli i tuoi 3 nell'ordine in cui combattono: ne devi vincere 2. Ogni carta perde fino al 35% di durabilità.</p>`);
+      box.appendChild(actionButton("Schiera i nemici", "primary", () => pickCards("Duello", [1, 2, 3].map((n) => ({ label: "Round " + n, filter: (c) => c.type === "enemy" })), null, fightDuel)));
+    } else if (game.type === "merchant") {
+      const cards = merchantCards(data.wanted);
+      const pay = cards.every(Boolean) ? cards.reduce((n, c) => n + cardValue(c), 0) * 2 : 0;
+      box.insertAdjacentHTML("beforeend", `<p class="muted">Cede le carte, paga il doppio del loro valore.</p>` +
+        data.wanted.map((w, i) => `<p>${cards[i] ? "✅" : "❌"} ${w.icon} ${esc(w.name)}</p>`).join(""));
+      box.appendChild(confirmButton(pay ? `Consegna per 🪙 ${pay}` : "Ti manca qualcosa", "primary", () => {
+        const now = merchantCards(data.wanted);
+        if (game.day !== today() || game.done || !now.every(Boolean)) return renderAll();
+        const total = now.reduce((n, c) => n + cardValue(c), 0) * 2;
+        const ids = new Set(now.map((c) => c.id));
+        state.cards = state.cards.filter((c) => !ids.has(c.id));
+        state.gold += total;
+        finishGame(true, "🤝 Affare fatto", `Hai incassato <b>🪙 ${total}</b>.`);
+      }));
+      box.lastChild.disabled = !pay;
+    } else {
+      box.insertAdjacentHTML("beforeend", `<p><i>«${data.clue}»</i></p>`);
+      data.options.forEach((id) => {
+        const hero = ADVENTURES.find((a) => a.id === id);
+        box.appendChild(actionButton(`${hero.icon} ${hero.hero}`, "", () => {
+          if (game.day !== today() || game.done) return renderAll();
+          const won = id === data.answer;
+          if (won) state.gold += 50;
+          const right = ADVENTURES.find((a) => a.id === data.answer);
+          finishGame(won, won ? "✅ Esatto!" : "❌ Sbagliato", `Era <b>${right.hero}</b>.${won ? " Premio: <b>🪙 50</b>" : ""}`);
+        }));
+      });
+    }
+  }
+
+  // ---------- Spedizione ----------
+  const PLACES = [
+    { icon: "🌲", name: "Bosco", wear: 8, mult: 1 },
+    { icon: "⛏️", name: "Miniera", wear: 18, mult: 1.7 },
+    { icon: "🕳️", name: "Abisso", wear: 35, mult: 3 }
+  ];
+
+  function renderExpedition(root) {
+    const box = panel(root, "<h3>🗺️ Spedizione</h3>");
+    const ex = state.expedition;
+    if (ex) {
+      const place = PLACES[ex.place];
+      box.insertAdjacentHTML("beforeend", `<p>${place.icon} ${place.name}: ${ex.ids.length} carte in viaggio</p>`);
+      const ready = ex.day !== today();
+      box.appendChild(actionButton(ready ? "🎒 Ritira il bottino" : "Tornano domani", "primary", claimExpedition, !ready));
+      return;
+    }
+    if (state.expeditionDay === today()) {
+      box.insertAdjacentHTML("beforeend", `<p class="muted">Oggi la squadra è già rientrata. Domani puoi ripartire.</p>`);
+      return;
+    }
+    box.insertAdjacentHTML("beforeend", `<p class="muted">Manda 3 carte e ritira il bottino domani. Più sono forti, più guadagni.</p>`);
+    PLACES.forEach((place, index) => {
+      box.appendChild(actionButton(`${place.icon} ${place.name} • usura ${place.wear}% • premio ×${place.mult}`, "", () => {
+        const slot = { label: "Carta", filter: (c) => c.type !== "chest" };
+        pickCards(place.name, [slot, slot, slot], (chosen) => `Forza ${sum(chosen.filter(Boolean))}. Al ritorno ogni carta perde ${place.wear}%.`, (chosen) => {
+          if (state.expedition) return;
+          state.expedition = { day: today(), place: index, ids: chosen.map((c) => c.id) };
+          save();
+          renderAll();
+        });
+      }));
+    });
+  }
+
+  function claimExpedition() {
+    const ex = state.expedition;
+    if (!ex || ex.day === today()) return renderAll();
+    const place = PLACES[ex.place];
+    const team = state.cards.filter((c) => ex.ids.includes(c.id));
+    const gold = Math.round((20 + sum(team) * 0.6) * place.mult);
+    state.gold += gold;
+    let extra = "";
+    if (Math.random() < 0.08 * place.mult) {
+      state.cards.push(makeCard(0.1, "chest"));
+      extra = "<br>Hanno trovato anche una <b>cassa</b> 📦";
+    }
+    const wear = applyWear(team.map((c) => [c, place.wear]));
+    state.expedition = null;
+    state.expeditionDay = today();
+    save();
+    renderAll();
+    message("🗺️ Bentornati", `Bottino: <b>🪙 ${gold}</b>${extra}<p>${wear}</p>`);
+  }
+
+  function renderGames() {
+    const root = $("games");
+    root.innerHTML = "";
+    renderGame(root);
+    renderExpedition(root);
+  }
+
+  // ---------- Botteghe del negozio ----------
+  const TITLES = [["Apprendista Custode", 1000], ["Custode di Brace", 2500], ["Signore dello Scrigno", 5000]];
+
+  function renderStore() {
+    const root = $("store");
+    root.innerHTML = "";
+
+    const adv = panel(root, `<h3>✦ Pacchetto Avventura</h3><p class="muted">3 carte, di cui 1 Avventura garantita (casuale).</p>`);
+    adv.appendChild(actionButton("Compra per 🪙 400", "primary", () => {
+      if (busy || !spend(400)) return;
+      hidden = 0;
+      showView("packs");
+      revealCards(3, true);
+      renderHeader();
+    }, state.gold < 400));
+
+    const key = panel(root, `<h3>🗝️ Chiave dorata</h3><p class="muted">Apre una cassa con premi più ricchi. Ne hai ${Number(state.keys) || 0}.</p>`);
+    key.appendChild(actionButton("Compra per 🪙 150", "", () => {
+      if (!spend(150)) return;
+      state.keys = (Number(state.keys) || 0) + 1;
+      save();
+      renderAll();
+    }, state.gold < 150));
+
+    const damaged = state.cards.filter((c) => durOf(c) < 100 && !locked(c)).sort((a, b) => durOf(a) - durOf(b));
+    const rep = panel(root, `<h3>🔧 Riparazioni</h3>${damaged.length ? "" : '<p class="muted">Nessuna carta rovinata.</p>'}`);
+    damaged.slice(0, 30).forEach((c) => {
+      const cost = repairCost(c);
+      rep.appendChild(actionButton(`${c.icon} ${c.name} ${durOf(c)}% → 🪙 ${cost}`, "", () => repair(c.id), state.gold < cost));
+    });
+
+    const tit = panel(root, `<h3>👑 Titoli</h3><p class="muted">La Fucina e la cornice dorata si trovano toccando una carta nello zaino. Le Pagine del Cronista sono nelle Avventure.</p>`);
+    const owned = Number(state.titles) || 0;
+    TITLES.forEach(([name, cost], i) => {
+      tit.appendChild(actionButton(i < owned ? `✅ ${name}` : `${name} • 🪙 ${cost}`, "", () => {
+        if (i !== (Number(state.titles) || 0) || !spend(cost)) return;
+        state.titles = i + 1;
+        save();
+        renderAll();
+      }, i !== owned || state.gold < cost));
+    });
+  }
+
+  function repair(id) {
+    const card = state.cards.find((c) => c.id === id);
+    if (!card || locked(card) || durOf(card) >= 100 || !spend(repairCost(card))) return;
+    card.dur = 100;
+    save();
+    $("modal").classList.add("hidden");
+    renderAll();
+  }
+
+  function cardServices(box, card) {
+    const update = () => { save(); renderAll(); showCard(card.id); };
+    if (card.type === "chest") {
+      if (!card.opened && Number(state.keys) > 0) {
+        box.appendChild(actionButton("🗝️ Apri con chiave dorata", "primary", () => {
+          if (card.opened || !(state.keys > 0)) return;
+          state.keys -= 1;
+          openChest(card, true);
+        }));
+      }
+    } else {
+      if (durOf(card) < 100) {
+        box.appendChild(actionButton(`🔧 Ripara (🪙 ${repairCost(card)})`, "", () => { repair(card.id); showCard(card.id); }, state.gold < repairCost(card)));
+      }
+      if ((card.type === "weapon" || card.type === "armor") && lvlOf(card) < 3) {
+        box.appendChild(actionButton(`🔥 Fucina: livello ${lvlOf(card) + 1} (🪙 ${forgeCost(card)})`, "", () => {
+          if (lvlOf(card) >= 3 || !spend(forgeCost(card))) return;
+          card.lvl = lvlOf(card) + 1;
+          update();
+        }, state.gold < forgeCost(card)));
+      }
+    }
+    if (!card.gilded) {
+      box.appendChild(actionButton("🖼️ Cornice dorata (🪙 300)", "", () => {
+        if (card.gilded || !spend(300)) return;
+        card.gilded = true;
+        update();
+      }, state.gold < 300));
+    }
+  }
+
+  // ---------- Eventi ----------
+  $("pack").addEventListener("click", openFreePack);
+  $("btn-open").addEventListener("click", onPackButton);
+  $("nav-packs").addEventListener("click", () => showView("packs"));
+  $("nav-games").addEventListener("click", () => showView("games"));
+  $("nav-shop").addEventListener("click", () => showView("shop"));
+  $("nav-inv").addEventListener("click", () => showView("inv"));
+  $("btn-adventures").addEventListener("click", showAdventures);
+  $("btn-more").addEventListener("click", () => { shown += PAGE; renderInventory(); });
+
+  const root = document.documentElement;
+  const fs = root.requestFullscreen || root.webkitRequestFullscreen;
+  if (!fs) $("btn-fs").classList.add("hidden");
+  $("btn-fs").addEventListener("click", async () => {
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else await fs.call(root);
+    } catch (e) {}
+  });
+
+  // All'avvio non si riscrive l'inventario: si controlla solo che il browser permetta di salvare
+  try { localStorage.setItem(KEY + "_test", "1"); localStorage.removeItem(KEY + "_test"); }
+  catch (e) { $("warning").classList.remove("hidden"); }
+  renderAll();
+  updatePackButton();
+
+  // Nuovo giorno mentre il gioco è aperto
+  let seenDay = today();
+  function checkDay() {
+    if (today() === seenDay || busy) return;
+    seenDay = today();
+    renderAll();
+    updatePackButton();
+  }
+  document.addEventListener("visibilitychange", checkDay);
+  setInterval(checkDay, 60000);
+})();
+</script>
+</body>
+</html>
