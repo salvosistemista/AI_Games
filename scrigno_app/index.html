@@ -129,6 +129,13 @@
   .box > .card:not(.back) .name { font-size:15px; }
   .card.back { border:3px solid #d9a93a; box-shadow:inset 0 0 0 5px #1c1238, inset 0 0 0 7px #8a6a22; }
   @media (prefers-reduced-motion:reduce) { .card::after { animation:none !important; display:none; } }
+  .chips.center { justify-content:center; margin-bottom:0; }
+  .offer { display:flex; flex-direction:column; gap:4px; min-width:0; }
+  .offer .card { cursor:default; flex:1; }
+  .offer button { padding:8px 4px; font-size:12px; }
+  .trend { font-size:11px; font-weight:800; color:var(--muted); }
+  .trend.up { color:#4ade80; }
+  .trend.down { color:#ff8a8f; }
 </style>
 </head>
 <body>
@@ -159,6 +166,7 @@
     <h2 style="margin-bottom:4px">🏪 Negozio</h2>
     <p class="muted" style="margin-bottom:12px">Ogni giorno una sola offerta, scelta a caso.</p>
     <div id="offer"></div>
+    <div id="market"></div>
     <div id="store"></div>
   </section>
 
@@ -741,6 +749,7 @@
     renderInventory();
     renderShop();
     renderStore();
+    renderMarket();
     renderGames();
   }
 
@@ -750,7 +759,7 @@
       $("nav-" + v).classList.toggle("active", v === name);
     });
     if (name === "inv") renderInventory();
-    if (name === "shop") { renderShop(); renderStore(); }
+    if (name === "shop") { renderShop(); renderStore(); renderMarket(); }
     if (name === "games") renderGames();
     if (name === "packs") updatePackButton();
     window.scrollTo(0, 0);
@@ -773,7 +782,7 @@
       const data = JSON.parse(await file.text());
       if (!validSave(data)) throw new Error("formato");
       if (!confirm(`Sostituire l'inventario attuale (${state.cards.length} carte) con la copia (${data.cards.length} carte)?`)) return;
-      state = { ...data, packs: Number(data.packs) || 0, freeDay: state.freeDay, shop: state.shop, game: state.game, expeditionDay: state.expeditionDay };
+      state = { ...data, packs: Number(data.packs) || 0, freeDay: state.freeDay, shop: state.shop, game: state.game, market: state.market, expeditionDay: state.expeditionDay };
       save();
       renderAll();
       updatePackButton();
@@ -1213,6 +1222,122 @@
       }, state.gold < 300));
     }
   }
+
+  // ---------- Mercato ----------
+  const MARKET_SIZE = 10;
+  // Ampiezza delle oscillazioni per rarità
+  const SWING = { normal: [0.85, 1.2], legendary: [0.6, 1.8], adventure: [0.5, 2.0] };
+  let marketMode = "buy", marketFilter = "all", marketShown = 12;
+
+  const hourKey = () => today() + "-" + new Date().getHours();
+
+  // Quotazione dell'ora: uguale per tutte le carte con lo stesso nome, cambia allo scoccare dell'ora
+  function quote(card) {
+    let h = 2166136261;
+    const text = hourKey() + "|" + card.name;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    h = Math.imul(h ^ (h >>> 16), 2246822507);
+    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    const r = ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    const [lo, hi] = SWING[rarityOf(card)];
+    return lo + r * (hi - lo);
+  }
+  // Comprare costa sempre più di quanto si incassa rivendendo nella stessa ora
+  const buyPrice = (c) => Math.max(1, Math.round(fullValue(c) * Math.max(1.1, quote(c) * 1.2)));
+  const sellPrice = (c) => Math.max(1, Math.round(cardValue(c) * quote(c) * 0.9));
+
+  function trend(card) {
+    const d = Math.round((quote(card) - 1) * 100);
+    const cls = d >= 8 ? "up" : d <= -8 ? "down" : "";
+    return `<span class="trend ${cls}">${d >= 8 ? "▲" : d <= -8 ? "▼" : "•"} ${d > 0 ? "+" : ""}${d}%</span>`;
+  }
+
+  function refreshMarket() {
+    if (state.market && state.market.hour === hourKey()) return;
+    const offers = [];
+    while (offers.length < MARKET_SIZE) {
+      const card = makeCard(0.15);
+      if (card.type !== "chest") offers.push(card);
+    }
+    state.market = { hour: hourKey(), offers };
+    if (state.cards.length || state.packs || state.gold) save();
+  }
+
+  function buyCard(id) {
+    if (state.market.hour !== hourKey()) return renderMarket();
+    const card = state.market.offers.find((c) => c.id === id);
+    if (!card || !spend(buyPrice(card))) return;
+    state.market.offers = state.market.offers.filter((c) => c !== card);
+    state.cards.push(card);
+    save();
+    renderAll();
+  }
+
+  function sellCard(id, hour) {
+    const card = state.cards.find((c) => c.id === id);
+    if (!card || locked(card) || hour !== hourKey()) return renderAll();
+    state.gold += sellPrice(card);
+    state.cards = state.cards.filter((c) => c !== card);
+    save();
+    renderAll();
+  }
+
+  function chipRow(parent, items, current, choose) {
+    const row = document.createElement("div");
+    row.className = "chips center";
+    items.forEach(([key, label]) => row.appendChild(actionButton(label, key === current ? "active" : "", () => choose(key))));
+    parent.appendChild(row);
+  }
+
+  function renderMarket() {
+    refreshMarket();
+    const root = $("market");
+    root.innerHTML = "";
+    const box = panel(root, `<h3>⚖️ Mercato</h3><p class="muted">Prezzi e carte cambiano ogni ora (tra <b id="market-time">${60 - new Date().getMinutes()}</b> min). Leggendarie e Avventura oscillano di più.</p>`);
+    chipRow(box, [["buy", "Compra"], ["sell", "Vendi"]], marketMode, (k) => { marketMode = k; marketShown = 12; renderMarket(); });
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    let list;
+    if (marketMode === "buy") {
+      list = state.market.offers;
+      if (!list.length) box.insertAdjacentHTML("beforeend", `<p class="muted">Hai comprato tutto. Nuovi arrivi allo scoccare dell'ora.</p>`);
+    } else {
+      chipRow(box, [["all", "Tutte"], ["normal", "Normali"], ["adventure", "✦ Avventura"], ["legendary", "★ Leggendarie"]], marketFilter,
+        (k) => { marketFilter = k; marketShown = 12; renderMarket(); });
+      // Prima le carte che in questo momento sono quotate meglio
+      list = state.cards
+        .filter((c) => c.type !== "chest" && !locked(c) && (marketFilter === "all" || rarityOf(c) === marketFilter))
+        .sort((a, b) => quote(b) - quote(a) || sellPrice(b) - sellPrice(a));
+      if (!list.length) box.insertAdjacentHTML("beforeend", `<p class="muted">Nessuna carta da vendere.</p>`);
+    }
+    (marketMode === "buy" ? list : list.slice(0, marketShown)).forEach((card) => {
+      const item = document.createElement("div");
+      item.className = "offer";
+      item.appendChild(cardEl(card));
+      item.insertAdjacentHTML("beforeend", trend(card));
+      const hour = hourKey();
+      if (marketMode === "buy") {
+        const price = buyPrice(card);
+        const b = confirmButton(`Compra 🪙 ${price}`, "primary", () => buyCard(card.id));
+        b.disabled = state.gold < price;
+        item.appendChild(b);
+      } else {
+        item.appendChild(confirmButton(`Vendi 🪙 ${sellPrice(card)}`, "", () => sellCard(card.id, hour)));
+      }
+      grid.appendChild(item);
+    });
+    box.appendChild(grid);
+    if (marketMode === "sell" && list.length > marketShown) {
+      box.appendChild(actionButton("Mostra altre carte", "", () => { marketShown += 12; renderMarket(); }));
+    }
+  }
+
+  // Allo scoccare dell'ora rinnova il mercato; nel frattempo aggiorna il conto alla rovescia
+  setInterval(() => {
+    if ($("view-shop").classList.contains("hidden")) return;
+    if (!state.market || state.market.hour !== hourKey()) renderMarket();
+    else if ($("market-time")) $("market-time").textContent = 60 - new Date().getMinutes();
+  }, 15000);
 
   // ---------- Eventi ----------
   $("pack").addEventListener("click", openFreePack);
