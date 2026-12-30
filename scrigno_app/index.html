@@ -1243,11 +1243,17 @@
     return lo + r * (hi - lo);
   }
   // Comprare costa sempre più di quanto si incassa rivendendo nella stessa ora
-  const buyPrice = (c) => Math.max(1, Math.round(fullValue(c) * Math.max(1.1, quote(c) * 1.2)));
-  const sellPrice = (c) => Math.max(1, Math.round(cardValue(c) * quote(c) * 0.9));
+  const buyPrice = (c) => Math.max(1, Math.round(fullValue(c) * Math.max(1.1, quote(c) * 1.2) * 1.4));
+  // Nei momenti migliori la vendita sale molto, fino al picco della rarità
+  const PEAK = { normal: 1.75, legendary: 2.5, adventure: 3.0 };
+  function sellRate(c) {
+    const q = quote(c), rarity = rarityOf(c);
+    return q <= 1 ? q * 0.9 : 0.9 + (q - 1) / (SWING[rarity][1] - 1) * (PEAK[rarity] - 0.9);
+  }
+  const sellPrice = (c) => Math.max(1, Math.round(cardValue(c) * sellRate(c)));
 
-  function trend(card) {
-    const d = Math.round((quote(card) - 1) * 100);
+  function trend(card, selling) {
+    const d = Math.round(((selling ? sellRate(card) : quote(card)) - 1) * 100);
     const cls = d >= 8 ? "up" : d <= -8 ? "down" : "";
     return `<span class="trend ${cls}">${d >= 8 ? "▲" : d <= -8 ? "▼" : "•"} ${d > 0 ? "+" : ""}${d}%</span>`;
   }
@@ -1307,14 +1313,14 @@
       // Prima le carte che in questo momento sono quotate meglio
       list = state.cards
         .filter((c) => c.type !== "chest" && !locked(c) && (marketFilter === "all" || rarityOf(c) === marketFilter))
-        .sort((a, b) => quote(b) - quote(a) || sellPrice(b) - sellPrice(a));
+        .sort((a, b) => sellRate(b) - sellRate(a) || sellPrice(b) - sellPrice(a));
       if (!list.length) box.insertAdjacentHTML("beforeend", `<p class="muted">Nessuna carta da vendere.</p>`);
     }
     (marketMode === "buy" ? list : list.slice(0, marketShown)).forEach((card) => {
       const item = document.createElement("div");
       item.className = "offer";
       item.appendChild(cardEl(card));
-      item.insertAdjacentHTML("beforeend", trend(card));
+      item.insertAdjacentHTML("beforeend", trend(card, marketMode === "sell"));
       const hour = hourKey();
       if (marketMode === "buy") {
         const price = buyPrice(card);
