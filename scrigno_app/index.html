@@ -136,6 +136,26 @@
   .trend { font-size:11px; font-weight:800; color:var(--muted); }
   .trend.up { color:#4ade80; }
   .trend.down { color:#ff8a8f; }
+  button.good { border-color:#4ade80; }
+  .log { font-size:13px; line-height:1.5; }
+  .board { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; width:100%; max-width:290px; margin:0 auto; }
+  .spot { aspect-ratio:1; border:2px dashed var(--line); border-radius:12px; cursor:pointer; display:flex; }
+  .mini { position:relative; width:100%; aspect-ratio:1; border-radius:10px; display:flex; align-items:center; justify-content:center; border:2px solid; }
+  .mini span { font-size:22px; }
+  .mini b { position:absolute; font-size:13px; line-height:1; text-shadow:0 1px 2px #000; }
+  .mini .u { top:2px; left:50%; transform:translateX(-50%); }
+  .mini .d { bottom:2px; left:50%; transform:translateX(-50%); }
+  .mini .l { left:3px; top:50%; transform:translateY(-50%); }
+  .mini .r { right:3px; top:50%; transform:translateY(-50%); }
+  .spot .mini { border:0; box-shadow:inset 0 0 0 2px rgba(255,255,255,.35); }
+  .spot .mini span { font-size:34px; }
+  .spot .mini b { font-size:17px; }
+  .mini.me { background:#173d7a; border-color:#5b9dff; }
+  .mini.foe { background:#6e1f27; border-color:#ff7b82; }
+  .hand { display:grid; grid-template-columns:repeat(5,1fr); gap:5px; width:100%; }
+  .hand .mini.sel { border-color:var(--gold); box-shadow:0 0 10px var(--gold); transform:translateY(-4px); }
+  .me-score { color:#7db2ff; }
+  .foe-score { color:#ff9298; }
 </style>
 </head>
 <body>
@@ -425,7 +445,7 @@
       `<div class="name">${esc(card.name)}</div>` +
       `<div class="stat">${statText(card)}</div>` +
       `<div class="value">Valore 🪙 ${cardValue(card)}</div>` +
-      (card.type === "chest" ? "" : `<div class="dur${durOf(card) <= 35 ? " low" : ""}"><i style="width:${Number(durOf(card))}%"></i><span>${lvlOf(card) ? "Liv. " + lvlOf(card) + " • " : ""}${locked(card) ? "In viaggio" : "Durata " + Number(durOf(card)) + "%"}</span></div>`) +
+      (card.type === "chest" ? "" : `<div class="dur${durOf(card) <= 35 ? " low" : ""}"><i style="width:${Number(durOf(card))}%"></i><span>${lvlOf(card) ? "Liv. " + lvlOf(card) + " • " : ""}${locked(card) ? "Impegnata" : "Durata " + Number(durOf(card)) + "%"}</span></div>`) +
       (isNew ? `<span class="new">NUOVA</span>` : "");
     return el;
   }
@@ -782,7 +802,7 @@
       const data = JSON.parse(await file.text());
       if (!validSave(data)) throw new Error("formato");
       if (!confirm(`Sostituire l'inventario attuale (${state.cards.length} carte) con la copia (${data.cards.length} carte)?`)) return;
-      state = { ...data, packs: Number(data.packs) || 0, freeDay: state.freeDay, shop: state.shop, game: state.game, market: state.market, expeditionDay: state.expeditionDay };
+      state = { ...data, packs: Number(data.packs) || 0, freeDay: state.freeDay, shop: state.shop, game: state.game, market: state.market, descent: state.descent, descentDay: state.descentDay, board: state.board, boardDay: state.boardDay, boardWins: state.boardWins, expeditionDay: state.expeditionDay };
       save();
       renderAll();
       updatePackButton();
@@ -797,7 +817,8 @@
   const boost = (c, stat) => Math.round((Number(c[stat]) || 0) * (1 + 0.15 * lvlOf(c)));
   const power = (c) => c.type === "weapon" ? boost(c, "atk") : c.type === "armor" ? boost(c, "def")
     : c.type === "enemy" ? (Number(c.atk) || 0) + Math.round((Number(c.hp) || 0) / 5) : 20;
-  const locked = (c) => !!(state.expedition && state.expedition.ids.includes(c.id));
+  const locked = (c) => [state.expedition && state.expedition.ids, state.descent && state.descent.ids,
+    state.board && [...state.board.mine, ...state.board.cells.filter(Boolean)].map((x) => x.id)].some((ids) => ids && ids.includes(c.id));
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   // Più il nemico è forte rispetto alla carta, più la carta si consuma
   const wearFor = (enemy, mine, base, max) => clamp(Math.round(base * enemy / Math.max(1, mine)), 6, max);
@@ -1136,6 +1157,11 @@
   function renderGames() {
     const root = $("games");
     root.innerHTML = "";
+    // Una partita in corso occupa la scheda da sola
+    if (state.board) return renderBoard(root);
+    if (state.descent) return renderDescent(root);
+    renderDescent(root);
+    renderBoard(root);
     renderGame(root);
     renderExpedition(root);
   }
@@ -1348,6 +1374,319 @@
     if (!state.market || state.market.hour !== hourKey()) renderMarket();
     else if ($("market-time")) $("market-time").textContent = 60 - new Date().getMinutes();
   }, 15000);
+
+  // ---------- La Discesa ----------
+  const DESCENT_TEAM = 5, DESCENT_EXTRA = 100, HEARTS = 3;
+  const fighter = (c) => c.type !== "chest" && c.type !== "lore";
+  const teamOf = (run) => run.ids.map((id) => state.cards.find((c) => c.id === id)).filter(Boolean);
+  // Nelle trappole solo le armature proteggono bene
+  const strengthIn = (card, room) => room.type === "trap" && card.type !== "armor" ? Math.round(power(card) / 2) : power(card);
+
+  function startDescent(chosen) {
+    if (state.descent) return;
+    const free = state.descentDay !== today();
+    if (!free && !spend(DESCENT_EXTRA)) return;
+    state.descentDay = today();
+    const best = chosen.map(power).sort((a, b) => b - a);
+    state.descent = { ids: chosen.map((c) => c.id), base: Math.max(8, Math.round((best[0] + best[1] + best[2]) / 3)),
+      depth: 0, hearts: HEARTS, bag: 0, chests: 0, room: null, log: "La scala scende nel buio." };
+    save();
+    renderAll();
+  }
+
+  function nextRoom() {
+    const run = state.descent;
+    if (!run || run.room) return;
+    run.depth++;
+    const roll = Math.random();
+    const type = run.depth % 5 === 0 ? "boss" : roll < 0.52 ? "monster" : roll < 0.72 ? "trap" : roll < 0.9 ? "treasure" : "fountain";
+    const strength = around(run.base * (0.6 + 0.08 * run.depth) * (type === "boss" ? 1.3 : 1), 0.9, 1.1);
+    if (type === "treasure") {
+      const gold = 20 + run.depth * 10;
+      run.bag += gold;
+      run.log = `💰 Stanza del tesoro: +${gold} monete nel sacco.`;
+    } else if (type === "fountain") {
+      const healed = run.hearts < HEARTS;
+      if (healed) run.hearts++;
+      else run.bag += 10;
+      run.log = healed ? "⛲ Una fonte limpida: recuperi un cuore." : "⛲ Una fonte limpida. Sul fondo trovi 10 monete.";
+    } else {
+      const [icon, name] = type === "trap"
+        ? pick([["🕸️", "Rete di lame"], ["🪨", "Masso che rotola"], ["🔥", "Sbuffo di fiamme"], ["🏹", "Dardi nascosti"]])
+        : pick(CATALOG.enemy[type === "boss" ? "legendary" : "normal"]);
+      run.room = { type, icon, name, strength };
+    }
+    save();
+    renderGames();
+  }
+
+  function faceRoom(id) {
+    const run = state.descent;
+    if (!run || !run.room) return;
+    const card = teamOf(run).find((c) => c.id === id);
+    if (!card) return;
+    const room = run.room;
+    const base = strengthIn(card, room);
+    const mine = around(base, 0.85, 1.2);
+    const won = mine >= room.strength;
+    const wear = wearFor(room.strength, base, 7, 22) + (won ? 0 : 5);
+    const wearText = applyWear([[card, wear]]);
+    let log = `${won ? "✅" : "❌"} ${esc(card.name)} <b>${mine}</b> contro ${room.icon} <b>${room.strength}</b><br>`;
+    if (won) {
+      const gold = room.type === "boss" ? 80 + run.depth * 18 : 10 + run.depth * 8;
+      run.bag += gold;
+      log += `+${gold} monete nel sacco.`;
+      if (room.type === "boss") {
+        run.chests++;
+        log += " Il guardiano custodiva una 📦 cassa!";
+      }
+    } else {
+      run.hearts -= room.type === "boss" ? 2 : 1;
+      log += "Perdi " + (room.type === "boss" ? "due cuori." : "un cuore.");
+    }
+    run.log = `${log}<br>${wearText}`;
+    run.room = null;
+    if (run.hearts <= 0) return endDescent(false, run.log);
+    if (!teamOf(run).length) return endDescent(false, run.log + "<br>Non ti resta nessuna carta.");
+    save();
+    renderAll();
+  }
+
+  function endDescent(escaped, lastLog) {
+    const run = state.descent;
+    if (!run || (escaped && run.room)) return;
+    let html;
+    if (escaped) {
+      state.gold += run.bag;
+      for (let i = 0; i < run.chests; i++) state.cards.push(makeCard(0.1, "chest"));
+      html = `Sei risalito dalla stanza ${run.depth} con <b>🪙 ${run.bag}</b>${run.chests ? ` e <b>${run.chests} 📦</b>` : ""}.`;
+    } else {
+      const wear = applyWear(teamOf(run).map((c) => [c, 15]));
+      html = `${lastLog}<p>Il sacco con 🪙 ${run.bag} è perduto. La squadra risale malconcia:<br>${wear}</p>`;
+    }
+    state.descent = null;
+    save();
+    renderAll();
+    message(escaped ? "🎒 In salvo" : "🕯️ Sei crollato", html);
+  }
+
+  function renderDescent(root) {
+    const run = state.descent;
+    const box = panel(root, "<h3>🕳️ La Discesa</h3>");
+    if (!run) {
+      const free = state.descentDay !== today();
+      const able = state.cards.filter((c) => fighter(c) && !locked(c)).length >= DESCENT_TEAM;
+      box.insertAdjacentHTML("beforeend", `<p class="muted">Porta ${DESCENT_TEAM} carte sottoterra, una stanza alla volta. Il bottino è tuo solo se esci. Ogni 5 stanze c'è un guardiano.</p>`);
+      box.appendChild(actionButton(!able ? `Ti servono ${DESCENT_TEAM} carte` : free ? "Entra (gratis oggi)" : `Entra ancora (🪙 ${DESCENT_EXTRA})`, "primary",
+        () => pickCards("La squadra", Array.from({ length: DESCENT_TEAM }, (_, i) => ({ label: "Carta " + (i + 1), filter: fighter })),
+          () => "Armi e nemici contro i mostri, armature contro le trappole.", startDescent),
+        !able || (!free && state.gold < DESCENT_EXTRA)));
+      return;
+    }
+    box.insertAdjacentHTML("beforeend", `<p><b>Stanza ${run.depth}</b> • ${"❤️".repeat(run.hearts)}${"🖤".repeat(HEARTS - run.hearts)} • sacco 🪙 ${run.bag}${run.chests ? " • 📦 " + run.chests : ""}</p><p class="log">${run.log}</p>`);
+    const room = run.room;
+    if (!room) {
+      box.appendChild(actionButton("⬇️ Scendi ancora", "primary", nextRoom));
+      box.appendChild(confirmButton(`⬆️ Esci col bottino (🪙 ${run.bag})`, "", () => endDescent(true)));
+      return;
+    }
+    box.insertAdjacentHTML("beforeend", `<div class="big">${room.icon}</div><p><b>${room.name}</b> • forza ${room.strength}</p>
+      <p class="muted">${room.type === "trap" ? "Trappola: le armature valgono per intero, le altre carte a metà." : room.type === "boss" ? "Guardiano: se perdi, due cuori in meno." : "Tocca la carta che lo affronta."}</p>`);
+    teamOf(run).forEach((card) => {
+      const s = strengthIn(card, room);
+      box.appendChild(actionButton(`${card.icon} ${card.name} • forza ${s} • ${durOf(card)}%`, s * 1.02 >= room.strength ? "good" : "", () => faceRoom(card.id)));
+    });
+  }
+
+  // ---------- Tavoliere 3×3 ----------
+  const LEVELS = [{ name: "Facile", mult: 0.9, prize: 40 }, { name: "Medio", mult: 1, prize: 80 }, { name: "Difficile", mult: 1.1, prize: 150 }];
+  const PAID_WINS = 3;
+  const DIRS = [[-1, 0, 0, 2], [0, 1, 1, 3], [1, 0, 2, 0], [0, -1, 3, 1]]; // riga, colonna, mio lato, lato avversario
+
+  function seeded(text) {
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    return () => {
+      h = Math.imul(h ^ (h >>> 15), 2246822507);
+      h = Math.imul(h ^ (h >>> 13), 3266489909);
+      h ^= h >>> 16;
+      return (h >>> 0) / 4294967296;
+    };
+  }
+
+  // Distribuisce i punti sui quattro lati, ognuno da 1 a 9
+  function spread(total, random) {
+    const sides = [1, 1, 1, 1];
+    for (let left = Math.min(total, 36) - 4; left > 0;) {
+      const i = Math.floor(random() * 4);
+      if (sides[i] < 9) { sides[i]++; left--; }
+    }
+    return sides;
+  }
+
+  // I lati di una tua carta non cambiano mai, salvo con la Fucina
+  function sidesOf(card) {
+    const tier = card.legendary ? 24 : card.adv ? 21 : 16;
+    const bonus = Math.min(3, Math.floor((Number(card.atk) || Number(card.def) || 0) / (card.legendary ? 20 : 6)));
+    return spread(tier + bonus + lvlOf(card) * 2, seeded(card.id + card.name));
+  }
+
+  const paidLeft = () => PAID_WINS - (state.boardDay === today() ? Number(state.boardWins) || 0 : 0);
+
+  function startBoard(level, chosen) {
+    if (state.board) return;
+    const mine = chosen.map((c) => ({ id: c.id, icon: c.icon, name: c.name, s: sidesOf(c) }));
+    const foes = mine.map((c) => {
+      const pool = Math.random() < 0.25 ? CATALOG.enemy.legendary : CATALOG.enemy.normal;
+      const [icon, name] = pick(pool);
+      const total = Math.round(c.s.reduce((a, b) => a + b, 0) * LEVELS[level].mult + (Math.random() - 0.5) * 2);
+      return { icon, name, s: spread(total, Math.random) };
+    });
+    state.board = { level, cells: Array(9).fill(null), mine, foes, turn: Math.random() < 0.5 ? "me" : "foe", sel: 0, last: "" };
+    state.board.last = state.board.turn === "me" ? "Inizi tu." : "Inizia l'avversario.";
+    save();
+    renderAll();
+  }
+
+  // Caselle che si catturano posando la carta in quel punto
+  function captures(cells, pos, card, owner) {
+    const row = Math.floor(pos / 3), col = pos % 3;
+    return DIRS.map(([dr, dc, a, b]) => {
+      const r = row + dr, c = col + dc;
+      if (r < 0 || r > 2 || c < 0 || c > 2) return -1;
+      const other = cells[r * 3 + c];
+      return other && other.owner !== owner && card.s[a] > other.s[b] ? r * 3 + c : -1;
+    }).filter((i) => i >= 0);
+  }
+
+  function place(board, hand, index, pos, owner) {
+    const card = hand.splice(index, 1)[0];
+    const taken = captures(board.cells, pos, card, owner);
+    board.cells[pos] = { ...card, owner };
+    taken.forEach((i) => { board.cells[i].owner = owner; });
+    board.turn = owner === "me" ? "foe" : "me";
+    board.sel = 0;
+    return `${owner === "me" ? "Hai giocato" : "L'avversario gioca"} ${card.icon} ${esc(card.name)}${taken.length ? ` e cattura <b>${taken.length}</b>!` : "."}`;
+  }
+
+  function foeMove(board) {
+    const options = [];
+    board.foes.forEach((card, index) => {
+      board.cells.forEach((cell, pos) => {
+        if (cell) return;
+        let score = captures(board.cells, pos, card, "foe").length * 10;
+        // lati deboli lasciati scoperti
+        const row = Math.floor(pos / 3), col = pos % 3;
+        DIRS.forEach(([dr, dc, a]) => {
+          const r = row + dr, c = col + dc;
+          if (r >= 0 && r <= 2 && c >= 0 && c <= 2 && !board.cells[r * 3 + c]) score -= (9 - card.s[a]) * 0.4;
+        });
+        score -= card.s.reduce((x, y) => x + y, 0) * 0.05;
+        const noise = [14, 5, 0.5][board.level];
+        options.push({ index, pos, score: score + Math.random() * noise });
+      });
+    });
+    options.sort((a, b) => b.score - a.score);
+    return options[0];
+  }
+
+  const boardScore = (b, owner) => b.cells.filter((c) => c && c.owner === owner).length + (owner === "me" ? b.mine.length : b.foes.length);
+
+  let foeTimer = null;
+  function scheduleFoe() {
+    if (foeTimer || !state.board || state.board.turn !== "foe" || state.board.cells.every(Boolean)) return;
+    foeTimer = setTimeout(() => {
+      foeTimer = null;
+      const board = state.board;
+      if (!board || board.turn !== "foe") return;
+      const move = foeMove(board);
+      board.last = place(board, board.foes, move.index, move.pos, "foe");
+      save();
+      renderGames();
+    }, 800);
+  }
+
+  function playCell(pos) {
+    const board = state.board;
+    if (!board || board.turn !== "me" || board.cells[pos] || !board.mine[board.sel]) return;
+    board.last = place(board, board.mine, board.sel, pos, "me");
+    save();
+    renderGames();
+  }
+
+  function closeBoard(forfeit) {
+    const board = state.board;
+    if (!board || (!forfeit && !board.cells.every(Boolean))) return;
+    const me = boardScore(board, "me"), foe = boardScore(board, "foe");
+    const won = !forfeit && me > foe, draw = !forfeit && me === foe;
+    let html = forfeit ? "Hai abbandonato la partita." : `Carte controllate: <b>${me}</b> a <b>${foe}</b>.`;
+    if (won) {
+      if (paidLeft() > 0) {
+        const prize = LEVELS[board.level].prize;
+        state.gold += prize;
+        if (state.boardDay !== today()) { state.boardDay = today(); state.boardWins = 0; }
+        state.boardWins++;
+        html += `<br>Premio: <b>🪙 ${prize}</b>`;
+      } else html += "<br>Per oggi i premi sono finiti.";
+    } else if (!draw) {
+      // Le carte impegnate si consumano solo quando perdi
+      const ids = [...board.mine, ...board.cells.filter((c) => c && c.id)].map((c) => c.id);
+      html += "<p>" + applyWear(state.cards.filter((c) => ids.includes(c.id)).map((c) => [c, 6])) + "</p>";
+    }
+    state.board = null;
+    save();
+    renderAll();
+    message(won ? "🏆 Vittoria!" : draw ? "🤝 Pareggio" : "💀 Sconfitta", html);
+  }
+
+  function miniCard(card, extra) {
+    const [up, right, down, left] = card.s.map(Number);
+    return `<div class="mini ${extra}"><b class="u">${up}</b><b class="r">${right}</b><b class="d">${down}</b><b class="l">${left}</b><span>${esc(card.icon)}</span></div>`;
+  }
+
+  function renderBoard(root) {
+    const board = state.board;
+    const box = panel(root, "<h3>🔲 Tavoliere 3×3</h3>");
+    if (!board) {
+      const able = state.cards.filter((c) => fighter(c) && !locked(c)).length >= 5;
+      box.insertAdjacentHTML("beforeend", `<p class="muted">5 carte a testa. Una carta cattura la vicina se il numero sul lato che si tocca è più alto. Vince chi alla fine ne controlla di più. Vittorie premiate oggi: ancora ${Math.max(0, paidLeft())}.</p>`);
+      if (!able) box.insertAdjacentHTML("beforeend", `<p class="muted">Ti servono 5 carte.</p>`);
+      else LEVELS.forEach((level, i) => {
+        box.appendChild(actionButton(`${level.name} • premio 🪙 ${level.prize}`, "", () => pickCards("Le tue 5 carte",
+          Array.from({ length: 5 }, (_, n) => ({ label: "Carta " + (n + 1), filter: fighter })),
+          (chosen) => { const last = chosen.filter(Boolean).pop(); return last ? `${esc(last.name)}: lati ↑${sidesOf(last)[0]} →${sidesOf(last)[1]} ↓${sidesOf(last)[2]} ←${sidesOf(last)[3]}` : "Ogni carta ha un numero per lato."; },
+          (chosen) => startBoard(i, chosen))));
+      });
+      return;
+    }
+    const over = board.cells.every(Boolean);
+    box.insertAdjacentHTML("beforeend", `<p><b class="me-score">Tu ${boardScore(board, "me")}</b> • <b class="foe-score">Avversario ${boardScore(board, "foe")}</b></p>
+      <div class="hand">${board.foes.map((c) => miniCard(c, "foe")).join("")}</div>`);
+    const grid = document.createElement("div");
+    grid.className = "board";
+    board.cells.forEach((cell, pos) => {
+      const spot = document.createElement("div");
+      spot.className = "spot";
+      spot.dataset.pos = pos;
+      if (cell) spot.innerHTML = miniCard(cell, cell.owner);
+      spot.addEventListener("click", () => playCell(pos));
+      grid.appendChild(spot);
+    });
+    box.appendChild(grid);
+    const hand = document.createElement("div");
+    hand.className = "hand mine-hand";
+    board.mine.forEach((card, i) => {
+      const holder = document.createElement("div");
+      holder.innerHTML = miniCard(card, "me" + (i === board.sel ? " sel" : ""));
+      holder.addEventListener("click", () => { board.sel = i; renderGames(); });
+      hand.appendChild(holder);
+    });
+    box.appendChild(hand);
+    box.insertAdjacentHTML("beforeend", `<p class="log">${board.last}<br><span class="muted">${over ? "Tavoliere pieno." : board.turn === "me" ? "Scegli una tua carta e tocca una casella." : "L'avversario sta pensando…"}</span></p>`);
+    if (over) box.appendChild(actionButton("Vedi il risultato", "primary", () => closeBoard(false)));
+    else box.appendChild(confirmButton("Abbandona", "", () => closeBoard(true)));
+    scheduleFoe();
+  }
 
   // ---------- Eventi ----------
   $("pack").addEventListener("click", openFreePack);
