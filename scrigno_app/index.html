@@ -1243,7 +1243,7 @@
     return lo + r * (hi - lo);
   }
   // Comprare costa sempre più di quanto si incassa rivendendo nella stessa ora
-  const buyPrice = (c) => Math.max(1, Math.round(fullValue(c) * Math.max(1.1, quote(c) * 1.2) * 1.4));
+  const buyPrice = (c) => Math.max(1, Math.round(cardValue(c) * Math.max(1.1, quote(c) * 1.2) * 1.4));
   // Nei momenti migliori la vendita sale molto, fino al picco della rarità
   const PEAK = { normal: 1.75, legendary: 2.5, adventure: 3.0 };
   function sellRate(c) {
@@ -1259,11 +1259,14 @@
   }
 
   function refreshMarket() {
-    if (state.market && state.market.hour === hourKey()) return;
+    // le offerte salvate senza usura vengono rigenerate
+    if (state.market && state.market.hour === hourKey() && state.market.offers.every((c) => Number.isFinite(c.dur))) return;
     const offers = [];
     while (offers.length < MARKET_SIZE) {
       const card = makeCard(0.15);
-      if (card.type !== "chest") offers.push(card);
+      if (card.type === "chest") continue;
+      card.dur = 100 - rand(0, 45);
+      offers.push(card);
     }
     state.market = { hour: hourKey(), offers };
     if (state.cards.length || state.packs || state.gold) save();
@@ -1321,6 +1324,7 @@
       item.className = "offer";
       item.appendChild(cardEl(card));
       item.insertAdjacentHTML("beforeend", trend(card, marketMode === "sell"));
+      if (marketMode === "buy") item.insertAdjacentHTML("beforeend", `<span class="trend">Usura ${100 - durOf(card)}%</span>`);
       const hour = hourKey();
       if (marketMode === "buy") {
         const price = buyPrice(card);
