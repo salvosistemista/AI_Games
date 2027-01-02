@@ -23,7 +23,7 @@
   header { position:sticky; top:0; z-index:5; background:rgba(16,13,23,.97); border-bottom:1px solid var(--line); padding:calc(8px + env(safe-area-inset-top)) 12px 8px; display:flex; align-items:center; gap:8px; }
   header h1 { font-size:17px; color:var(--gold); flex:1; white-space:nowrap; }
   .gold { font-weight:800; color:var(--gold); white-space:nowrap; }
-  #btn-fs { padding:0; width:44px; display:flex; align-items:center; justify-content:center; }
+  #btn-sound, #btn-fs { padding:0; width:44px; display:flex; align-items:center; justify-content:center; }
 
   main { padding:12px 12px calc(84px + env(safe-area-inset-bottom)); }
   nav { position:fixed; bottom:0; left:50%; transform:translateX(-50%); width:100%; max-width:480px; display:grid; grid-template-columns:repeat(4,1fr); gap:6px; padding:8px 8px calc(8px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); z-index:5; }
@@ -192,6 +192,7 @@
 <header>
   <h1>🃏 Scrigno di Carte</h1>
   <span class="gold">🪙 <span id="gold">0</span></span>
+  <button id="btn-sound"></button>
   <button id="btn-fs" aria-label="Schermo intero"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
 </header>
 <div id="warning" class="hidden">⚠️ Questo browser non riesce a salvare: le carte andranno perse chiudendo il gioco. Apri il file con Chrome.</div>
@@ -379,13 +380,138 @@
     return { ...fresh(), ...data, cards: good, gold: Number(data.gold) || 0 };
   }
   function save() {
+    if (state.gold !== lastGold) sfx(state.gold > lastGold ? "coins" : "pay");
+    lastGold = state.gold;
     if (blocked) return $("warning").classList.remove("hidden");
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
     catch (e) { $("warning").classList.remove("hidden"); }
   }
 
   let state = load();
+  let lastGold = state.gold;
   let typeFilter = "all", rarityFilter = "all", sortMode = "recent", shown = PAGE;
+
+  // ---------- Effetti sonori (sintetizzati sul momento: nessun file, funzionano offline) ----------
+  const AUDIO_KEY = "scrigno_audio";
+  let audio = null, out = null, noiseBuf = null, played = false, soundOn = true;
+  const lastPlayed = {};
+  try { soundOn = localStorage.getItem(AUDIO_KEY) !== "off"; } catch (e) {}
+
+  function audioReady() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!soundOn || !AC) return false;
+    if (!audio) {
+      audio = new AC();
+      out = audio.createDynamicsCompressor();
+      const master = audio.createGain();
+      master.gain.value = 1.2;
+      out.connect(master);
+      master.connect(audio.destination);
+      noiseBuf = audio.createBuffer(1, audio.sampleRate, audio.sampleRate);
+      const data = noiseBuf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    if (audio.state === "suspended") audio.resume().catch(() => {});
+    return true;
+  }
+
+  function envelope(node, t, dur, vol) {
+    const g = audio.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    node.connect(g);
+    g.connect(out);
+    node.start(t);
+    node.stop(t + dur + 0.02);
+  }
+  // nota: frequenza, ritardo, durata, forma d'onda, volume, frequenza d'arrivo
+  function tone(f, at, dur, type, vol, to) {
+    const o = audio.createOscillator(), t = audio.currentTime + at;
+    o.type = type || "sine";
+    o.frequency.setValueAtTime(f, t);
+    if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
+    envelope(o, t, dur, vol || 0.2);
+  }
+  // soffio filtrato: carta, colpi, crepe
+  function noise(at, dur, f, vol, to, kind) {
+    const src = audio.createBufferSource(), filter = audio.createBiquadFilter(), t = audio.currentTime + at;
+    src.buffer = noiseBuf;
+    filter.type = kind || "bandpass";
+    filter.frequency.setValueAtTime(f, t);
+    if (to) filter.frequency.exponentialRampToValueAtTime(to, t + dur);
+    src.connect(filter);
+    const g = audio.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    filter.connect(g);
+    g.connect(out);
+    src.start(t, Math.random() * 0.3);
+    src.stop(t + dur + 0.02);
+  }
+  const notes = (list, step, dur, type, vol, at) => list.forEach((f, i) => tone(f, (at || 0) + i * step, dur, type, vol));
+
+  const SOUNDS = {
+    tap: () => tone(620, 0, 0.05, "triangle", 0.24, 420),
+    nav: () => { tone(440, 0, 0.06, "triangle", 0.14); tone(660, 0.045, 0.07, "triangle", 0.12); },
+    warn: () => notes([520, 520], 0.11, 0.07, "square", 0.08),
+    tear: () => { noise(0, 0.22, 900, 0.5, 5000); noise(0.24, 0.16, 2500, 0.35, 700); },
+    flip: () => { noise(0, 0.09, 1800, 0.3, 4200); tone(300, 0.04, 0.06, "triangle", 0.1); },
+    legend: () => { notes([523, 659, 784, 1047], 0.08, 0.35, "triangle", 0.18); tone(2093, 0.34, 0.5, "sine", 0.08); },
+    adventure: () => { notes([392, 523, 622, 784, 1047], 0.11, 0.4, "triangle", 0.17); tone(196, 0, 0.8, "sine", 0.16); },
+    coins: () => notes([1319, 1760, 1568, 2093], 0.055, 0.12, "square", 0.06, 0.1),
+    pay: () => notes([988, 784, 587], 0.06, 0.1, "square", 0.06),
+    discard: () => { noise(0, 0.25, 3000, 0.3, 300); },
+    chest: () => { tone(110, 0, 0.25, "sawtooth", 0.14, 180); noise(0.2, 0.08, 500, 0.4); notes([659, 880, 1319], 0.07, 0.25, "triangle", 0.14, 0.26); },
+    forge: () => [0, 0.17, 0.34].forEach((at) => { noise(at, 0.05, 3000, 0.4); tone(1480, at, 0.14, "square", 0.07); tone(2217, at, 0.1, "sine", 0.08); }),
+    shine: () => notes([1047, 1319, 1568, 2093, 2637], 0.05, 0.22, "sine", 0.11),
+    break: () => { noise(0.05, 0.3, 2200, 0.6, 200, "lowpass"); noise(0.14, 0.1, 4000, 0.4); tone(160, 0.05, 0.3, "sawtooth", 0.14, 50); },
+    win: () => { notes([523, 659, 784], 0.11, 0.18, "square", 0.09); tone(1047, 0.33, 0.5, "square", 0.09); tone(523, 0.33, 0.5, "triangle", 0.14); },
+    lose: () => notes([392, 330, 262, 196], 0.16, 0.28, "triangle", 0.18),
+    draw: () => notes([440, 440], 0.18, 0.2, "triangle", 0.16),
+    depart: () => [0, 0.14, 0.28].forEach((at) => noise(at, 0.1, 350, 0.45, 150, "lowpass")),
+    descend: () => { tone(330, 0, 0.6, "sine", 0.2, 82); noise(0, 0.6, 600, 0.2, 100, "lowpass"); },
+    monster: () => { tone(150, 0, 0.4, "sawtooth", 0.13, 70); tone(157, 0, 0.4, "sawtooth", 0.1, 66); },
+    boss: () => { tone(98, 0, 0.8, "sawtooth", 0.16, 49); tone(104, 0, 0.8, "sawtooth", 0.12, 52); noise(0, 0.7, 300, 0.35, 80, "lowpass"); },
+    hit: () => { noise(0, 0.08, 2600, 0.45, 800); tone(220, 0, 0.12, "square", 0.1, 110); tone(880, 0.09, 0.18, "triangle", 0.13); },
+    hurt: () => { tone(200, 0, 0.3, "sawtooth", 0.18, 60); noise(0, 0.18, 500, 0.45, 100, "lowpass"); },
+    loot: () => notes([1175, 1568, 1976], 0.07, 0.16, "triangle", 0.14),
+    heal: () => notes([523, 784, 1047, 1568], 0.09, 0.35, "sine", 0.14),
+    place: () => { noise(0, 0.07, 900, 0.4, 300, "lowpass"); tone(180, 0, 0.09, "sine", 0.22, 90); },
+    capture: () => { noise(0.14, 0.1, 2000, 0.25, 4000); notes([587, 880], 0.08, 0.16, "triangle", 0.17, 0.16); }
+  };
+
+  function sfx(name) {
+    const now = Date.now();
+    played = true;
+    if (now - (lastPlayed[name] || 0) < 90 || !audioReady()) return;
+    lastPlayed[name] = now;
+    try { SOUNDS[name](); } catch (e) {}
+  }
+
+  // Ogni tocco su un elemento interattivo fa un suono; quelli specifici prendono il posto del "tap"
+  let tapped = false;
+  document.addEventListener("click", (e) => {
+    played = false;
+    tapped = !!e.target.closest && (!!e.target.closest("button") || getComputedStyle(e.target).cursor === "pointer");
+    audioReady();
+  }, true);
+  document.addEventListener("click", () => { if (tapped && !played) sfx("tap"); tapped = false; });
+
+  function drawSoundButton() {
+    const b = $("btn-sound");
+    b.textContent = soundOn ? "🔊" : "🔇";
+    b.setAttribute("aria-label", soundOn ? "Disattiva i suoni" : "Attiva i suoni");
+    b.setAttribute("aria-pressed", soundOn);
+  }
+  $("btn-sound").addEventListener("click", () => {
+    soundOn = !soundOn;
+    try { localStorage.setItem(AUDIO_KEY, soundOn ? "on" : "off"); } catch (e) {}
+    drawSoundButton();
+    played = !soundOn;
+  });
+  drawSoundButton();
 
   // ---------- Carte ----------
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -463,6 +589,7 @@
     state.cards = state.cards.filter((c) => !ids.has(c.id));
     state.gold += gold;
     save();
+    if (!gold) sfx("discard");
     document.querySelectorAll("#reveal [data-id]").forEach((el) => {
       if (ids.has(el.dataset.id)) el.classList.add("gone");
     });
@@ -479,6 +606,7 @@
     b.addEventListener("click", () => {
       if (armed) return action();
       armed = true;
+      sfx("warn");
       b.textContent = "Tocca ancora per confermare";
       setTimeout(() => { armed = false; b.textContent = label; }, 3000);
     });
@@ -611,6 +739,7 @@
     $("pack").classList.add("tearing");
     $("btn-open").disabled = true;
     vibrate(40);
+    sfx("tear");
 
     setTimeout(() => {
       $("pack").classList.add("hidden");
@@ -628,6 +757,7 @@
           front.classList.add("flip");
           front.addEventListener("click", () => showCard(card.id));
           back.replaceWith(front);
+          sfx(card.adv ? "adventure" : card.legendary ? "legend" : "flip");
           if (card.legendary || card.adv) vibrate([80, 60, 160]);
           hidden -= 1;
           updatePackButton();
@@ -714,6 +844,7 @@
     state.shop.done = true;
     save();
     vibrate(40);
+    sfx("chest");
     renderAll();
     showCard(chest.id);
   }
@@ -733,6 +864,7 @@
       state.cards.push(...loot);
     }
     save();
+    sfx("chest");
     vibrate(card.legendary ? [60, 50, 120] : 40);
     renderAll();
 
@@ -909,6 +1041,7 @@
   }
 
   function showView(name) {
+    sfx("nav");
     ["packs", "games", "shop", "inv"].forEach((v) => {
       $("view-" + v).classList.toggle("hidden", v !== name);
       $("nav-" + v).classList.toggle("active", v === name);
@@ -938,6 +1071,7 @@
       if (!validSave(data)) throw new Error("formato");
       if (!confirm(`Sostituire l'inventario attuale (${state.cards.length} carte) con la copia (${data.cards.length} carte)?`)) return;
       state = { ...data, packs: Number(data.packs) || 0, freeDay: state.freeDay, shop: state.shop, game: state.game, market: state.market, descent: state.descent, descentDay: state.descentDay, board: state.board, boardDay: state.boardDay, boardWins: state.boardWins, expeditionDay: state.expeditionDay };
+      lastGold = state.gold;
       save();
       renderAll();
       updatePackButton();
@@ -968,6 +1102,7 @@
       } else lines.push(`${esc(card.icon)} ${esc(card.name)}: −${wear} (resta ${card.dur}%)`);
     });
     state.cards = state.cards.filter((c) => !broken.has(c.id));
+    if (broken.size) sfx("break");
     return lines.join("<br>");
   }
 
@@ -1100,6 +1235,7 @@
     const game = state.game;
     game.done = true;
     game.won = won;
+    sfx(won ? "win" : "lose");
     save();
     renderAll();
     message(title, html);
@@ -1262,6 +1398,7 @@
         const slot = { label: "Carta", filter: (c) => c.type !== "chest" };
         pickCards(place.name, [slot, slot, slot], (chosen) => `Forza ${sum(chosen.filter(Boolean))}. Al ritorno ogni carta perde ${place.wear}%.`, (chosen) => {
           if (state.expedition) return;
+          sfx("depart");
           state.expedition = { day: today(), place: index, ids: chosen.map((c) => c.id) };
           save();
           renderAll();
@@ -1285,6 +1422,7 @@
     const wear = applyWear(team.map((c) => [c, place.wear]));
     state.expedition = null;
     state.expeditionDay = today();
+    sfx("win");
     save();
     renderAll();
     message("🗺️ Bentornati", `Bottino: <b>🪙 ${gold}</b>${extra}<p>${wear}</p>`);
@@ -1326,6 +1464,7 @@
       state.themes = [...(state.themes || []), id];
     }
     state.theme = id;
+    sfx("shine");
     save();
     renderAll();
   }
@@ -1385,6 +1524,7 @@
     const card = state.cards.find((c) => c.id === id);
     if (!card || locked(card) || durOf(card) >= 100 || !spend(repairCost(card))) return;
     card.dur = 100;
+    sfx("forge");
     save();
     $("modal").classList.add("hidden");
     renderAll();
@@ -1408,6 +1548,7 @@
         box.appendChild(actionButton(`🔥 Fucina: livello ${lvlOf(card) + 1} (🪙 ${forgeCost(card)})`, "", () => {
           if (lvlOf(card) >= 3 || !spend(forgeCost(card))) return;
           card.lvl = lvlOf(card) + 1;
+          sfx("forge");
           update();
         }, state.gold < forgeCost(card)));
       }
@@ -1416,6 +1557,7 @@
       box.appendChild(actionButton("🖼️ Cornice dorata (🪙 300)", "", () => {
         if (card.gilded || !spend(300)) return;
         card.gilded = true;
+        sfx("shine");
         update();
       }, state.gold < 300));
     }
@@ -1478,6 +1620,7 @@
     state.market.bought = (Number(state.market.bought) || 0) + 1;
     state.market.offers = state.market.offers.filter((c) => c !== card);
     state.cards.push(card);
+    sfx("flip");
     save();
     renderAll();
   }
@@ -1565,6 +1708,7 @@
     const free = state.descentDay !== today();
     if (!free && !spend(DESCENT_EXTRA)) return;
     state.descentDay = today();
+    sfx("descend");
     const best = chosen.map(power).sort((a, b) => b - a);
     state.descent = { ids: chosen.map((c) => c.id), base: Math.max(8, Math.round((best[0] + best[1] + best[2]) / 3)),
       depth: 0, hearts: HEARTS, bag: 0, chests: 0, room: null, log: "La scala scende nel buio." };
@@ -1594,6 +1738,7 @@
         : pick(CATALOG.enemy[type === "boss" ? "legendary" : "normal"]);
       run.room = { type, icon, name, strength };
     }
+    sfx(type === "treasure" ? "loot" : type === "fountain" ? "heal" : type === "boss" ? "boss" : "monster");
     save();
     renderGames();
   }
@@ -1608,6 +1753,7 @@
     const base = strengthIn(card, room);
     const mine = around(base, 0.85, 1.2);
     const won = mine >= room.strength;
+    sfx(won ? "hit" : "hurt");
     const wear = wearFor(room.strength, base, 7, 22) + (won ? 0 : 5);
     const wearText = applyWear([[card, wear]]);
     let log = `${won ? "✅" : "❌"} ${esc(card.name)} <b>${mine}</b> contro ${room.icon} <b>${room.strength}</b><br>`;
@@ -1645,6 +1791,7 @@
       html = `${lastLog}<p>Il sacco con 🪙 ${run.bag} è perduto. La squadra risale malconcia:<br>${wear}</p>`;
     }
     state.descent = null;
+    sfx(escaped ? "win" : "lose");
     save();
     renderAll();
     message(escaped ? "🎒 In salvo" : "🕯️ Sei crollato", html);
@@ -1761,6 +1908,8 @@
     const taken = captures(board.cells, pos, card, owner);
     board.cells[pos] = { ...card, owner };
     boardFx = { placed: pos, taken };
+    sfx("place");
+    if (taken.length) sfx("capture");
     taken.forEach((i) => { board.cells[i].owner = owner; });
     board.turn = owner === "me" ? "foe" : "me";
     board.sel = 0;
@@ -1832,6 +1981,7 @@
       html += "<p>" + applyWear(state.cards.filter((c) => ids.includes(c.id)).map((c) => [c, 6])) + "</p>";
     }
     state.board = null;
+    sfx(won ? "win" : draw ? "draw" : "lose");
     save();
     renderAll();
     message(won ? "🏆 Vittoria!" : draw ? "🤝 Pareggio" : "💀 Sconfitta", html);
