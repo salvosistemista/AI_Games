@@ -156,6 +156,36 @@
   .hand .mini.sel { border-color:var(--gold); box-shadow:0 0 10px var(--gold); transform:translateY(-4px); }
   .me-score { color:#7db2ff; }
   .foe-score { color:#ff9298; }
+  #rescue { background:#4a1d1d; color:#ffc2c2; padding:12px; font-size:13px; display:flex; flex-direction:column; gap:8px; }
+  .sides { position:absolute; inset:0; }
+  .sides b { position:absolute; min-width:18px; padding:0 3px; border-radius:6px; background:rgba(0,0,0,.75); border:1px solid rgba(255,255,255,.4); font:800 13px/16px system-ui,sans-serif; color:#fff; text-shadow:none; text-align:center; }
+  .sides .u { top:3px; left:50%; transform:translateX(-50%); }
+  .sides .d { bottom:3px; left:50%; transform:translateX(-50%); }
+  .sides .l { left:3px; top:50%; transform:translateY(-50%); }
+  .sides .r { right:3px; top:50%; transform:translateY(-50%); }
+  #shop-tabs button { flex:1; }
+  button.task { display:flex; justify-content:space-between; align-items:center; gap:8px; text-align:left; font-size:13px; opacity:.6; }
+  button.task em { font-style:normal; font-size:12px; color:var(--muted); text-align:right; }
+  button.task.todo { opacity:1; border-color:#22c55e; }
+  button.task.todo em { color:#4ade80; }
+  .illu { width:auto; height:100%; max-width:100%; position:absolute; inset:0; margin:auto; filter:drop-shadow(0 4px 4px rgba(0,0,0,.55)); }
+  .card.opened .illu { filter:grayscale(1); }
+  .mini.drop { animation:drop .3s ease-out; }
+  .mini.flipped { animation:capture .6s ease-in-out; }
+  @keyframes drop { from{transform:scale(1.35);opacity:0} to{transform:scale(1);opacity:1} }
+  @keyframes capture { 0%{transform:rotateY(0)} 45%{transform:rotateY(90deg) scale(1.15)} 100%{transform:rotateY(0)} }
+  .appear { animation:appear .4s ease-out; }
+  @keyframes appear { from{transform:scale(.2);opacity:0} 70%{transform:scale(1.15)} to{transform:scale(1);opacity:1} }
+  .shake { animation:shake .45s; }
+  @keyframes shake { 20%{transform:translateX(-9px)} 40%{transform:translateX(8px)} 60%{transform:translateX(-6px)} 80%{transform:translateX(4px)} }
+  .broken { display:inline-block; animation:broken 1s ease-out forwards; }
+  @keyframes broken { 0%{transform:scale(1.9)} 60%{transform:scale(1) rotate(-14deg)} 100%{transform:scale(1);opacity:.7} }
+  html[data-theme="bosco"] { --bg:#0b1710; --panel:#14261a; --line:#2c4a34; --muted:#9dbba6; }
+  html[data-theme="abisso"] { --bg:#07141f; --panel:#0f2436; --line:#21486a; --muted:#97b7d0; }
+  html[data-theme="brace"] { --bg:#1a0c0a; --panel:#2b1512; --line:#5a2c22; --muted:#c9a59c; }
+  html[data-theme="reale"] { --bg:#170f24; --panel:#2a1c40; --line:#a8842f; --muted:#cdb9e6; }
+  html[data-theme] header { background:var(--bg); }
+  @media (prefers-reduced-motion:reduce) { .mini, .appear, .shake, .broken { animation:none !important; } }
 </style>
 </head>
 <body>
@@ -165,6 +195,8 @@
   <button id="btn-fs" aria-label="Schermo intero"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
 </header>
 <div id="warning" class="hidden">⚠️ Questo browser non riesce a salvare: le carte andranno perse chiudendo il gioco. Apri il file con Chrome.</div>
+
+<div id="rescue" class="hidden"><p id="rescue-text"></p><button id="btn-rescue">⬇️ Scarica il salvataggio originale</button><button id="btn-rescue-ok">Ho capito</button></div>
 
 <main>
   <section id="view-packs">
@@ -183,16 +215,21 @@
   </section>
 
   <section id="view-shop" class="hidden">
-    <h2 style="margin-bottom:4px">🏪 Negozio</h2>
-    <p class="muted" style="margin-bottom:12px">Ogni giorno una sola offerta, scelta a caso.</p>
+    <h2 style="margin-bottom:10px">🏪 Negozio</h2>
+    <div class="chips" id="shop-tabs">
+      <button data-tab="offer" class="active">🎁 Offerta del giorno</button>
+      <button data-tab="market">⚖️ Mercato</button>
+      <button data-tab="store">🔧 Botteghe</button>
+    </div>
     <div id="offer"></div>
-    <div id="market"></div>
-    <div id="store"></div>
+    <div id="market" class="hidden"></div>
+    <div id="store" class="hidden"></div>
   </section>
 
   <section id="view-inv" class="hidden">
     <div class="chips" id="type-chips"></div>
     <div class="chips" id="rarity-chips"></div>
+    <div class="chips" id="sort-chips"></div>
     <div class="muted" id="summary"></div>
     <button id="btn-adventures" style="width:100%;margin-bottom:10px">📖 Le 10 Avventure</button>
     <div id="bulk"></div>
@@ -323,19 +360,32 @@
   function validSave(s) {
     return s && Array.isArray(s.cards) && s.cards.every(validCard) && Number.isFinite(s.gold);
   }
+  // Se il salvataggio è rovinato se ne conserva l'originale e si recupera tutto il recuperabile
+  const RESCUE = KEY + "_originale";
+  let damaged = null, blocked = false;
   function load() {
-    try {
-      const s = JSON.parse(localStorage.getItem(KEY));
-      return validSave(s) ? s : fresh();
-    } catch (e) { return fresh(); }
+    let raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { return fresh(); }
+    if (raw === null) return fresh();
+    let data = null;
+    try { data = JSON.parse(raw); } catch (e) {}
+    if (validSave(data)) return data;
+    // senza una copia dell'originale non si scrive più nulla
+    try { localStorage.setItem(RESCUE, raw); } catch (e) { blocked = true; }
+    const cards = data && Array.isArray(data.cards) ? data.cards : [];
+    const good = cards.filter(validCard);
+    damaged = { raw, kept: good.length, lost: cards.length - good.length, readable: !!data };
+    if (!data || typeof data !== "object") return fresh();
+    return { ...fresh(), ...data, cards: good, gold: Number(data.gold) || 0 };
   }
   function save() {
+    if (blocked) return $("warning").classList.remove("hidden");
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
     catch (e) { $("warning").classList.remove("hidden"); }
   }
 
   let state = load();
-  let typeFilter = "all", rarityFilter = "all", shown = PAGE;
+  let typeFilter = "all", rarityFilter = "all", sortMode = "recent", shown = PAGE;
 
   // ---------- Carte ----------
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -435,13 +485,85 @@
     return b;
   }
 
+  // ---------- Illustrazioni originali (Leggendarie e Avventura) ----------
+  // Ogni figura usa tre colori: A principale, B dettaglio, C luce
+  const P = (d, f, extra) => `<path d="${d}" fill="${f}" ${extra || ""}/>`;
+  const O = (x, y, r, f, extra) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${f}" ${extra || ""}/>`;
+  const L = (d, c, w) => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}"/>`;
+
+  const SHAPES = {
+    "🗡️": (A, B, C) => P("M50 6L60 20L56 64H44L40 20Z", A) + L("M50 12V62", C, 2.5) + P("M28 62Q50 72 72 62L70 70Q50 78 30 70Z", B) + P("M45 72H55V88H45Z", "#5a3b26") + O(50, 91, 6, B) + O(50, 69, 3.5, C),
+    "⚔️": (A, B, C) => [-35, 35].map((r) => `<g transform="rotate(${r} 50 55)">` + P("M50 4L56 16L54 66H46L44 16Z", A) + L("M50 12V64", C, 2) + P("M34 66H66V72H34Z", B) + P("M46 72H54V88H46Z", "#5a3b26") + O(50, 91, 5, B) + "</g>").join(""),
+    "🏹": (A, B, C) => L("M32 6Q86 50 32 94", A, 8) + L("M32 6Q80 50 32 94", B, 2) + L("M32 7V93", C, 1.5) + L("M10 50H80", "#c9a26a", 3.5) + P("M92 50L76 42V58Z", C) + P("M10 50L2 42H14L22 50L14 58H2Z", B),
+    "🪓": (A, B, C) => P("M46 16H55L52 94H45Z", "#6b4527") + P("M46 18Q20 6 12 34Q22 30 30 42Q36 56 46 48Z", A) + P("M55 22Q72 18 80 30Q72 34 74 46Q64 38 55 40Z", A) + L("M14 32Q24 28 31 41Q36 50 44 48", C, 3) + P("M44 26H57V38H44Z", B) + P("M50 2L55 16H45Z", B),
+    "🔨": (A, B, C) => P("M45 34H55L53 94H47Z", "#6b4527") + P("M18 14H82L88 24V34L82 44H18L12 34V24Z", A) + P("M30 14H38V44H30ZM62 14H70V44H62Z", B) + L("M20 19H80", C, 3) + O(50, 29, 7, C) + P("M44 84H56V90H44Z", B),
+    "🔱": (A, B, C) => L("M50 28V96", A, 6) + L("M22 12V34Q22 48 50 48Q78 48 78 34V12", A, 7) + L("M50 10V48", A, 7) + P("M22 2L29 17H15ZM50 0L58 16H42ZM78 2L85 17H71Z", C) + P("M42 46H58V56H42Z", B) + O(50, 51, 3, C),
+    "🪄": (A, B, C) => L("M30 94L62 34", "#6b4527", 7) + L("M40 76L48 61", B, 9) + P("M68 4L74 20L92 22L78 33L83 51L68 41L53 51L58 33L44 22L62 20Z", A) + O(68, 29, 7, C) + O(32, 30, 2.5, C) + O(90, 56, 2, C) + O(46, 8, 2, C),
+    "🪖": (A, B, C) => P("M18 62Q16 16 50 14Q84 16 82 62L72 84L62 66V50H38V66L28 84Z", A) + P("M50 2Q78 2 82 24Q66 12 50 16Z", B) + L("M50 16V50", B, 6) + L("M26 44Q30 24 46 22", C, 3) + L("M30 54H70", "#0b0b12", 6) + O(24, 58, 3, C) + O(76, 58, 3, C),
+    "🛡️": (A, B, C) => P("M50 6L86 18Q88 70 50 96Q12 70 14 18Z", B) + P("M50 15L77 25Q78 66 50 86Q22 66 23 25Z", A) + L("M50 18V82M26 42H74", B, 4) + O(50, 42, 11, C) + O(50, 42, 5, B),
+    "🥾": (A, B, C) => P("M28 8H60L58 52Q60 62 74 66Q90 70 88 84H26Q22 60 28 8Z", A) + P("M26 82H90V92H26Z", "#2a1c14") + P("M27 8H61V20H27Z", B) + L("M44 28L58 34M43 40L58 46M44 52L62 60", C, 3) + P("M28 60L6 46L24 48L12 34L32 46Z", C),
+    "🧤": (A, B, C) => P("M30 58L24 34Q22 26 29 26L36 42V16Q36 9 42 9Q48 9 48 16V38V10Q48 4 54 4Q60 4 60 11V38V16Q60 10 66 10Q72 10 72 17V44Q74 60 68 70H34Z", A) + P("M30 70H72L76 94H28Z", B) + L("M34 78H70", C, 3) + O(52, 54, 8, C) + O(52, 54, 3.5, B),
+    "🦺": (A, B, C) => P("M22 14L38 6Q50 20 62 6L78 14L72 34L80 92H20L28 34Z", A) + L("M50 20V90", B, 5) + L("M26 58H74M24 74H76", B, 3) + P("M22 14L6 28L18 40L28 30ZM78 14L94 28L82 40L72 30Z", B) + O(50, 38, 6, C),
+    "🧥": (A, B, C) => P("M34 10Q50 0 66 10L92 92Q72 84 62 94Q50 84 38 94Q28 84 8 92Z", A) + P("M34 10Q50 34 66 10Q62 2 50 3Q38 2 34 10Z", "#0b0b12") + L("M40 20L28 82M60 20L72 82M50 28V84", B, 3) + O(50, 30, 6, C),
+    "👖": (A, B, C) => P("M26 8H74L82 94H58L50 40L42 94H18Z", A) + P("M26 8H74V18H26Z", B) + O(35, 58, 8, B) + O(65, 58, 8, B) + O(35, 58, 3, C) + O(65, 58, 3, C) + L("M30 28H44M56 28H70", C, 2),
+    "👑": (A, B, C) => P("M14 76L8 24L32 46L50 10L68 46L92 24L86 76Z", A) + P("M14 74H86V90H14Z", B) + O(50, 60, 8, C) + O(28, 64, 5, C) + O(72, 64, 5, C) + O(8, 22, 5, C) + O(50, 9, 5, C) + O(92, 22, 5, C),
+    "🐉": (A, B, C) => P("M50 54L4 14Q8 40 18 50Q10 52 8 62Q26 58 38 70ZM50 54L96 14Q92 40 82 50Q90 52 92 62Q74 58 62 70Z", B) + P("M34 40L28 14L44 32H56L72 14L66 40Q76 62 60 86L50 94L40 86Q24 62 34 40Z", A) + P("M38 48L48 54L38 58ZM62 48L52 54L62 58Z", C) + O(45, 80, 3, "#14060a") + O(55, 80, 3, "#14060a"),
+    "☠️": (A, B, C) => P("M20 28L26 4L38 18L50 2L62 18L74 4L80 28Z", B) + P("M20 44Q20 22 50 22Q80 22 80 44Q80 60 68 66V82H32V66Q20 60 20 44Z", A) + O(36, 48, 10, "#14060a") + O(64, 48, 10, "#14060a") + O(36, 48, 4, C) + O(64, 48, 4, C) + P("M50 56L44 68H56Z", "#14060a") + L("M40 72V82M50 72V82M60 72V82", "#14060a", 3),
+    "🐙": (A, B, C) => L("M34 54Q10 62 14 84Q16 94 26 88M42 60Q30 78 40 92M58 60Q70 78 60 92M66 54Q90 62 86 84Q84 94 74 88M30 46Q4 44 8 24M70 46Q96 44 92 24", A, 8) + P("M26 44Q22 6 50 6Q78 6 74 44Q72 62 50 64Q28 62 26 44Z", A) + O(39, 40, 8, C) + O(61, 40, 8, C) + O(39, 41, 3.5, "#14060a") + O(61, 41, 3.5, "#14060a") + O(40, 20, 4, B) + O(58, 16, 3, B),
+    "👹": (A, B, C) => P("M28 30L12 2L40 20ZM72 30L88 2L60 20Z", C) + P("M20 40Q22 16 50 16Q78 16 80 40L90 38L80 56Q76 88 50 92Q24 88 20 56L10 38Z", A) + L("M28 38L44 46M72 38L56 46", B, 6) + O(38, 52, 5, C) + O(62, 52, 5, C) + P("M32 68Q50 60 68 68Q62 82 50 82Q38 82 32 68Z", "#14060a") + P("M37 78L41 62L46 70ZM63 78L59 62L54 70Z", "#fff4d8"),
+    "🦂": (A, B, C) => L("M50 62Q50 96 76 84Q96 72 82 44Q78 34 68 38", A, 8) + P("M68 38L52 34L68 26Z", C) + L("M36 50Q18 48 18 30M30 58L10 66M34 66L20 82M44 70L36 90", A, 5) + P("M18 32Q2 24 12 8Q12 20 20 20Q22 8 32 12Q34 28 18 32Z", B) + `<ellipse cx="46" cy="56" rx="18" ry="15" fill="${A}"/>` + O(40, 50, 3.5, C) + O(52, 50, 3.5, C),
+    "👻": (A, B, C) => P("M22 88V42Q22 12 50 12Q78 12 78 42V88L68 78L59 90L50 78L41 90L32 78Z", A, 'opacity=".92"') + P("M30 14L34 2L43 11L50 0L57 11L66 2L70 14Q50 6 30 14Z", B) + `<ellipse cx="39" cy="42" rx="6" ry="9" fill="#101018"/><ellipse cx="61" cy="42" rx="6" ry="9" fill="#101018"/>` + O(39, 43, 2.5, C) + O(61, 43, 2.5, C) + `<ellipse cx="50" cy="64" rx="7" ry="9" fill="#101018"/>`,
+    "💎": (A, B, C) => P("M12 46H88V90H12Z", "#6b4527") + P("M12 46Q12 22 50 22Q88 22 88 46Z", B) + L("M12 46H88M26 30V90M74 30V90", A, 5) + P("M50 40L66 54L50 76L34 54Z", C) + L("M34 54H66M50 40L42 54L50 76L58 54Z", A, 1.5),
+    "🏺": (A, B, C) => P("M36 8H64V18L58 22Q82 38 80 60Q78 82 62 88L66 96H34L38 88Q22 82 20 60Q18 38 42 22L36 18Z", A) + L("M40 24Q8 22 22 50M60 24Q92 22 78 50", B, 6) + L("M23 52H77M25 68H75", B, 4) + O(50, 60, 6, C),
+    "🎁": (A, B, C) => P("M14 44H86V90H14Z", B) + P("M10 30H90V46H10Z", A) + P("M44 30H56V90H44Z", C) + P("M50 30Q26 4 22 18Q20 30 50 30ZM50 30Q74 4 78 18Q80 30 50 30Z", C) + O(50, 30, 6, A) + O(29, 66, 7, A) + O(71, 66, 7, A)
+  };
+
+  // Simbolo di ogni personaggio delle Avventure
+  const EMBLEMS = {
+    ilde: (C) => O(50, 50, 36, "none", `stroke="${C}" stroke-width="8"`) + P("M50 20L60 50L50 80L40 50Z", C),
+    bruno: (C) => P("M26 66Q30 20 50 20Q70 20 74 66L84 74H16Z", C) + O(50, 84, 8, C) + O(50, 16, 6, C),
+    nerea: (C) => P("M50 84L12 42Q20 16 50 14Q80 16 88 42Z", C) + L("M50 84L30 30M50 84V22M50 84L70 30", "#0d2b30", 5),
+    osvaldo: (C) => P("M24 12H76V22Q72 40 56 50Q72 60 76 78V88H24V78Q28 60 44 50Q28 40 24 22Z", C) + P("M36 28H64L50 44ZM50 62L66 78H34Z", "#2a1c14"),
+    vesna: (C) => P("M18 82Q12 22 84 16Q88 76 30 78Z", C) + L("M16 86Q40 56 72 30", "#12301a", 6),
+    tancredi: (C) => P("M64 10Q20 14 20 52Q22 90 66 90Q38 74 40 50Q42 24 64 10Z", C) + O(72, 38, 7, C),
+    amara: (C) => P("M50 6Q78 34 76 60Q74 90 50 92Q26 90 24 62Q24 46 36 34Q36 48 46 50Q38 28 50 6Z", C) + P("M50 52Q64 66 60 78Q50 88 40 78Q38 66 50 52Z", "#b3361b"),
+    pietro: (C) => P("M10 40L34 34Q44 14 62 22Q76 28 74 44L94 72L66 68Q48 84 32 66Q24 52 30 46Z", C) + O(52, 34, 5, "#101018"),
+    lisandra: (C) => P("M50 10Q82 28 80 62Q76 90 50 90Q24 90 20 62Q18 28 50 10Z", C) + L("M50 12L42 34L58 48L44 66", "#3a1420", 6),
+    orso: (C) => O(26, 24, 15, C) + O(74, 24, 15, C) + O(50, 54, 36, C) + `<ellipse cx="50" cy="66" rx="17" ry="13" fill="#3a2a1c"/>` + O(36, 46, 5, "#101018") + O(64, 46, 5, "#101018")
+  };
+  const HERO_COLORS = {
+    ilde: ["#c8a25a", "#2f6f73", "#fff0b8"], bruno: ["#c98a3a", "#7a3b22", "#ffe09a"], nerea: ["#52c7c2", "#d9607a", "#e8fffb"],
+    osvaldo: ["#aeb7c6", "#6a4fa0", "#ffe9a6"], vesna: ["#8fbf6a", "#6b4a8a", "#eaffd0"], tancredi: ["#6c6f9e", "#b93a58", "#d9dcff"],
+    amara: ["#e8703a", "#5a5f6e", "#ffd45e"], pietro: ["#7d7896", "#b98a4a", "#f2eeff"], lisandra: ["#5aae72", "#b0452f", "#ffe27a"], orso: ["#a77a52", "#46618a", "#ffe6c0"]
+  };
+  const LEGEND_COLORS = {
+    weapon: ["#f3d27a", "#a8431c", "#fff8d8"], armor: ["#e9bd52", "#6d2f86", "#9ff3ff"],
+    enemy: ["#d9543a", "#5b2a63", "#ffe45c"], chest: ["#f1c24b", "#8a2f3d", "#b8f4ff"]
+  };
+
+  const svg = (inner) => `<svg class="illu" viewBox="-6 -6 112 112" aria-hidden="true"><g stroke="#140d12" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">${inner}</g></svg>`;
+
+  function cardArt(card) {
+    const hero = card.adv && EMBLEMS[card.adv] ? card.adv : null;
+    if (hero) {
+      const [A, B, C] = HERO_COLORS[hero];
+      // la carta Lore è il ritratto del simbolo; i pezzi lo portano in un angolo
+      if (card.type === "lore") return svg(O(50, 50, 50, B) + O(50, 50, 41, "#171222") + `<g transform="translate(15 15) scale(.7)">${EMBLEMS[hero](C)}</g>`);
+      const shape = SHAPES[card.icon];
+      if (shape) return svg(shape(A, B, C) + `<g transform="translate(74 74)">${O(15, 15, 17, "#171222", `stroke="${C}" stroke-width="2"`)}<g transform="translate(3 3) scale(.24)">${EMBLEMS[hero](C)}</g></g>`);
+    }
+    const shape = card.legendary && SHAPES[card.icon];
+    if (shape) return svg(shape(...LEGEND_COLORS[card.type]));
+    return esc(card.icon);
+  }
+
   function cardEl(card, isNew) {
     const el = document.createElement("div");
     el.className = "card t-" + card.type + (card.legendary ? " legendary" : "") + (card.adv ? " adventure" : "") + (card.opened ? " opened" : "") + (card.gilded ? " gilded" : "");
     el.dataset.id = card.id;
     el.innerHTML =
       `<div class="type">${TYPES[card.type].label}${card.legendary ? " ★ Leggendaria" : ""}${card.adv ? " ✦ Avventura" : ""}</div>` +
-      `<div class="art">${esc(card.icon)}</div>` +
+      `<div class="art">${cardArt(card)}</div>` +
       `<div class="name">${esc(card.name)}</div>` +
       `<div class="stat">${statText(card)}</div>` +
       `<div class="value">Valore 🪙 ${cardValue(card)}</div>` +
@@ -640,7 +762,10 @@
     if (!card) return;
     const box = $("modal-box");
     box.innerHTML = "";
-    box.appendChild(cardEl(card));
+    const big = cardEl(card);
+    if (fighter(card)) showSides(big, card);
+    box.appendChild(big);
+    if (fighter(card)) box.insertAdjacentHTML("beforeend", `<div class="muted">I numeri sull'immagine sono i lati nel Tavoliere 3×3</div>`);
     const adventure = adventureOf(card);
     if (adventure) {
       const text = document.createElement("div");
@@ -722,12 +847,21 @@
     const got = ADVENTURES.flatMap(adventurePieces).filter(owns).length;
     $("btn-adventures").textContent = `📖 Le 10 Avventure (${got}/40)`;
 
-    // Leggendarie in cima, poi le più recenti
+    chips("sort-chips", [["recent", "↕ Rarità"], ["value", "Valore"], ["power", "Forza"], ["wear", "Più rovinate"]], sortMode, (v) => sortMode = v);
+    const ORDER = {
+      recent: (a, b) => RARITY_ORDER[rarityOf(b)] - RARITY_ORDER[rarityOf(a)],
+      value: (a, b) => cardValue(b) - cardValue(a),
+      // casse e lore non combattono: vanno in fondo
+      power: (a, b) => (fighter(b) ? power(b) : -1) - (fighter(a) ? power(a) : -1),
+      wear: (a, b) => durOf(a) - durOf(b)
+    };
+
+    // "Rarità": leggendarie in cima, poi le più recenti
     const list = state.cards
       .filter((c) => (typeFilter === "all" || c.type === typeFilter) &&
         (rarityFilter === "all" || rarityFilter === rarityOf(c)))
       .reverse()
-      .sort((a, b) => RARITY_ORDER[rarityOf(b)] - RARITY_ORDER[rarityOf(a)]);
+      .sort(ORDER[sortMode]);
 
     const closed = state.cards.filter((c) => c.type === "chest" && !c.opened).length;
     const legends = state.cards.filter((c) => c.legendary).length;
@@ -755,6 +889,7 @@
   }
 
   function renderHeader() {
+    applyTheme();
     $("gold").textContent = state.gold;
     $("count").textContent = state.cards.length;
     refreshShop();
@@ -870,7 +1005,7 @@
   }
 
   // ---------- Scelta delle carte ----------
-  function pickCards(title, slots, note, onDone) {
+  function pickCards(title, slots, note, onDone, decorate, rank) {
     const chosen = [];
     const box = $("modal-box");
     function draw() {
@@ -891,11 +1026,12 @@
       if (next >= 0) {
         const list = state.cards
           .filter((c) => slots[next].filter(c) && !locked(c) && !chosen.includes(c))
-          .sort((a, b) => power(b) - power(a) || durOf(b) - durOf(a));
+          .sort((a, b) => (rank ? rank(b) - rank(a) : 0) || power(b) - power(a) || durOf(b) - durOf(a));
         const grid = document.createElement("div");
         grid.className = "grid";
         list.slice(0, 60).forEach((card) => {
           const el = cardEl(card);
+          if (decorate) decorate(el, card);
           el.addEventListener("click", () => { chosen[next] = card; draw(); $("modal").scrollTop = 0; });
           grid.appendChild(el);
         });
@@ -1160,14 +1296,39 @@
     // Una partita in corso occupa la scheda da sola
     if (state.board) return renderBoard(root);
     if (state.descent) return renderDescent(root);
-    renderDescent(root);
-    renderBoard(root);
-    renderGame(root);
-    renderExpedition(root);
+    renderToday(root);
+    [["descent", renderDescent], ["board", renderBoard], ["game", renderGame], ["expedition", renderExpedition]].forEach(([id, render]) => {
+      render(root);
+      root.lastElementChild.id = "panel-" + id;
+    });
   }
 
   // ---------- Botteghe del negozio ----------
-  const TITLES = [["Apprendista Custode", 1000], ["Custode di Brace", 2500], ["Signore dello Scrigno", 5000]];
+  const TITLES = [["Apprendista Custode", 2000], ["Custode di Brace", 6000], ["Signore dello Scrigno", 15000], ["Maestro delle Dieci Storie", 35000], ["Leggenda dello Scrigno", 80000]];
+  // Tavoli: cambiano i colori del gioco
+  const THEMES = [
+    { id: "base", name: "🌌 Notte (di serie)", cost: 0 },
+    { id: "bosco", name: "🌲 Bosco", cost: 1500 },
+    { id: "abisso", name: "🌊 Abisso", cost: 4000 },
+    { id: "brace", name: "🔥 Brace", cost: 9000 },
+    { id: "reale", name: "👑 Sala reale", cost: 20000 }
+  ];
+  const ownsTheme = (t) => !t.cost || (state.themes || []).includes(t.id);
+  function applyTheme() {
+    const theme = THEMES.find((t) => t.id === state.theme && ownsTheme(t));
+    document.documentElement.dataset.theme = theme ? theme.id : "base";
+  }
+  function chooseTheme(id) {
+    const theme = THEMES.find((t) => t.id === id);
+    if (!theme) return;
+    if (!ownsTheme(theme)) {
+      if (!spend(theme.cost)) return;
+      state.themes = [...(state.themes || []), id];
+    }
+    state.theme = id;
+    save();
+    renderAll();
+  }
 
   function renderStore() {
     const root = $("store");
@@ -1206,6 +1367,17 @@
         save();
         renderAll();
       }, i !== owned || state.gold < cost));
+    });
+    renderThemes();
+  }
+
+  function renderThemes() {
+    const box = panel($("store"), `<h3>🎨 Tavoli</h3><p class="muted">Cambiano i colori del gioco. Si comprano una volta sola.</p>`);
+    THEMES.forEach((theme) => {
+      const owned = ownsTheme(theme);
+      const active = (state.theme || "base") === theme.id;
+      box.appendChild(actionButton(active ? `✅ ${theme.name}` : owned ? `Usa ${theme.name}` : `${theme.name} • 🪙 ${theme.cost}`, "",
+        () => chooseTheme(theme.id), active || (!owned && state.gold < theme.cost)));
     });
   }
 
@@ -1250,7 +1422,8 @@
   }
 
   // ---------- Mercato ----------
-  const MARKET_SIZE = 10;
+  const MARKET_SIZE = 10, MARKET_LIMIT = 3;
+  const buysLeft = () => Math.max(0, MARKET_LIMIT - (Number(state.market.bought) || 0));
   // Ampiezza delle oscillazioni per rarità
   const SWING = { normal: [0.85, 1.2], legendary: [0.6, 1.8], adventure: [0.5, 2.0] };
   let marketMode = "buy", marketFilter = "all", marketShown = 12;
@@ -1301,7 +1474,8 @@
   function buyCard(id) {
     if (state.market.hour !== hourKey()) return renderMarket();
     const card = state.market.offers.find((c) => c.id === id);
-    if (!card || !spend(buyPrice(card))) return;
+    if (!card || !buysLeft() || !spend(buyPrice(card))) return;
+    state.market.bought = (Number(state.market.bought) || 0) + 1;
     state.market.offers = state.market.offers.filter((c) => c !== card);
     state.cards.push(card);
     save();
@@ -1335,6 +1509,7 @@
     let list;
     if (marketMode === "buy") {
       list = state.market.offers;
+      box.insertAdjacentHTML("beforeend", `<p><b>Acquisti rimasti in quest'ora: ${buysLeft()} di ${MARKET_LIMIT}</b></p>`);
       if (!list.length) box.insertAdjacentHTML("beforeend", `<p class="muted">Hai comprato tutto. Nuovi arrivi allo scoccare dell'ora.</p>`);
     } else {
       chipRow(box, [["all", "Tutte"], ["normal", "Normali"], ["adventure", "✦ Avventura"], ["legendary", "★ Leggendarie"]], marketFilter,
@@ -1355,7 +1530,7 @@
       if (marketMode === "buy") {
         const price = buyPrice(card);
         const b = confirmButton(`Compra 🪙 ${price}`, "primary", () => buyCard(card.id));
-        b.disabled = state.gold < price;
+        b.disabled = state.gold < price || !buysLeft();
         item.appendChild(b);
       } else {
         item.appendChild(confirmButton(`Vendi 🪙 ${sellPrice(card)}`, "", () => sellCard(card.id, hour)));
@@ -1381,6 +1556,9 @@
   const teamOf = (run) => run.ids.map((id) => state.cards.find((c) => c.id === id)).filter(Boolean);
   // Nelle trappole solo le armature proteggono bene
   const strengthIn = (card, room) => room.type === "trap" && card.type !== "armor" ? Math.round(power(card) / 2) : power(card);
+
+  // Chi ha appena combattuto salta lo scontro successivo, se c'è qualcun altro
+  const isTired = (run, card) => run.tired === card.id && teamOf(run).length > 1;
 
   function startDescent(chosen) {
     if (state.descent) return;
@@ -1424,8 +1602,9 @@
     const run = state.descent;
     if (!run || !run.room) return;
     const card = teamOf(run).find((c) => c.id === id);
-    if (!card) return;
+    if (!card || isTired(run, card)) return;
     const room = run.room;
+    run.tired = card.id;
     const base = strengthIn(card, room);
     const mine = around(base, 0.85, 1.2);
     const won = mine >= room.strength;
@@ -1441,7 +1620,8 @@
         log += " Il guardiano custodiva una 📦 cassa!";
       }
     } else {
-      run.hearts -= room.type === "boss" ? 2 : 1;
+      hurtFx = room.type === "boss" ? 2 : 1;
+      run.hearts -= hurtFx;
       log += "Perdi " + (room.type === "boss" ? "due cuori." : "un cuore.");
     }
     run.log = `${log}<br>${wearText}`;
@@ -1476,25 +1656,31 @@
     if (!run) {
       const free = state.descentDay !== today();
       const able = state.cards.filter((c) => fighter(c) && !locked(c)).length >= DESCENT_TEAM;
-      box.insertAdjacentHTML("beforeend", `<p class="muted">Porta ${DESCENT_TEAM} carte sottoterra, una stanza alla volta. Il bottino è tuo solo se esci. Ogni 5 stanze c'è un guardiano.</p>`);
+      box.insertAdjacentHTML("beforeend", `<p class="muted">Porta ${DESCENT_TEAM} carte sottoterra, una stanza alla volta. Il bottino è tuo solo se esci. Ogni 5 stanze c'è un guardiano. Chi combatte riposa allo scontro successivo.</p>`);
       box.appendChild(actionButton(!able ? `Ti servono ${DESCENT_TEAM} carte` : free ? "Entra (gratis oggi)" : `Entra ancora (🪙 ${DESCENT_EXTRA})`, "primary",
         () => pickCards("La squadra", Array.from({ length: DESCENT_TEAM }, (_, i) => ({ label: "Carta " + (i + 1), filter: fighter })),
           () => "Armi e nemici contro i mostri, armature contro le trappole.", startDescent),
         !able || (!free && state.gold < DESCENT_EXTRA)));
       return;
     }
-    box.insertAdjacentHTML("beforeend", `<p><b>Stanza ${run.depth}</b> • ${"❤️".repeat(run.hearts)}${"🖤".repeat(HEARTS - run.hearts)} • sacco 🪙 ${run.bag}${run.chests ? " • 📦 " + run.chests : ""}</p><p class="log">${run.log}</p>`);
+    box.insertAdjacentHTML("beforeend", `<p><b>Stanza ${run.depth}</b> • ${"❤️".repeat(run.hearts)}${'<span class="broken">💔</span>'.repeat(Math.min(hurtFx, HEARTS - run.hearts))}${"🖤".repeat(Math.max(0, HEARTS - run.hearts - hurtFx))} • sacco 🪙 ${run.bag}${run.chests ? " • 📦 " + run.chests : ""}</p><p class="log">${run.log}</p>`);
+    if (hurtFx) {
+      box.classList.add("shake");
+      hurtFx = 0;
+    }
     const room = run.room;
     if (!room) {
       box.appendChild(actionButton("⬇️ Scendi ancora", "primary", nextRoom));
       box.appendChild(confirmButton(`⬆️ Esci col bottino (🪙 ${run.bag})`, "", () => endDescent(true)));
       return;
     }
-    box.insertAdjacentHTML("beforeend", `<div class="big">${room.icon}</div><p><b>${room.name}</b> • forza ${room.strength}</p>
+    box.insertAdjacentHTML("beforeend", `<div class="big appear">${room.icon}</div><p><b>${room.name}</b> • forza ${room.strength}</p>
       <p class="muted">${room.type === "trap" ? "Trappola: le armature valgono per intero, le altre carte a metà." : room.type === "boss" ? "Guardiano: se perdi, due cuori in meno." : "Tocca la carta che lo affronta."}</p>`);
     teamOf(run).forEach((card) => {
       const s = strengthIn(card, room);
-      box.appendChild(actionButton(`${card.icon} ${card.name} • forza ${s} • ${durOf(card)}%`, s * 1.02 >= room.strength ? "good" : "", () => faceRoom(card.id)));
+      const tired = isTired(run, card);
+      box.appendChild(actionButton(tired ? `💤 ${card.name} riposa` : `${card.icon} ${card.name} • forza ${s} • ${durOf(card)}%`,
+        !tired && s * 1.02 >= room.strength ? "good" : "", () => faceRoom(card.id), tired));
     });
   }
 
@@ -1533,6 +1719,14 @@
 
   const paidLeft = () => PAID_WINS - (state.boardDay === today() ? Number(state.boardWins) || 0 : 0);
 
+  const sideTotal = (c) => sidesOf(c).reduce((a, b) => a + b, 0);
+  // I quattro numeri disegnati sopra l'illustrazione della carta
+  function showSides(el, card) {
+    const [up, right, down, left] = sidesOf(card);
+    el.querySelector(".art").insertAdjacentHTML("beforeend",
+      `<div class="sides"><b class="u">${up}</b><b class="r">${right}</b><b class="d">${down}</b><b class="l">${left}</b></div>`);
+  }
+
   function startBoard(level, chosen) {
     if (state.board) return;
     const mine = chosen.map((c) => ({ id: c.id, icon: c.icon, name: c.name, s: sidesOf(c) }));
@@ -1559,10 +1753,14 @@
     }).filter((i) => i >= 0);
   }
 
+  // Effetti da mostrare una volta sola al prossimo disegno
+  let boardFx = null, hurtFx = 0;
+
   function place(board, hand, index, pos, owner) {
     const card = hand.splice(index, 1)[0];
     const taken = captures(board.cells, pos, card, owner);
     board.cells[pos] = { ...card, owner };
+    boardFx = { placed: pos, taken };
     taken.forEach((i) => { board.cells[i].owner = owner; });
     board.turn = owner === "me" ? "foe" : "me";
     board.sel = 0;
@@ -1655,7 +1853,7 @@
         box.appendChild(actionButton(`${level.name} • premio 🪙 ${level.prize}`, "", () => pickCards("Le tue 5 carte",
           Array.from({ length: 5 }, (_, n) => ({ label: "Carta " + (n + 1), filter: fighter })),
           (chosen) => { const last = chosen.filter(Boolean).pop(); return last ? `${esc(last.name)}: lati ↑${sidesOf(last)[0]} →${sidesOf(last)[1]} ↓${sidesOf(last)[2]} ←${sidesOf(last)[3]}` : "Ogni carta ha un numero per lato."; },
-          (chosen) => startBoard(i, chosen))));
+          (chosen) => startBoard(i, chosen), showSides, sideTotal)));
       });
       return;
     }
@@ -1668,11 +1866,13 @@
       const spot = document.createElement("div");
       spot.className = "spot";
       spot.dataset.pos = pos;
-      if (cell) spot.innerHTML = miniCard(cell, cell.owner);
+      const fx = boardFx && (boardFx.placed === pos ? " drop" : boardFx.taken.includes(pos) ? " flipped" : "");
+      if (cell) spot.innerHTML = miniCard(cell, cell.owner + (fx || ""));
       spot.addEventListener("click", () => playCell(pos));
       grid.appendChild(spot);
     });
     box.appendChild(grid);
+    boardFx = null;
     const hand = document.createElement("div");
     hand.className = "hand mine-hand";
     board.mine.forEach((card, i) => {
@@ -1686,6 +1886,62 @@
     if (over) box.appendChild(actionButton("Vedi il risultato", "primary", () => closeBoard(false)));
     else box.appendChild(confirmButton("Abbandona", "", () => closeBoard(true)));
     scheduleFoe();
+  }
+
+  // ---------- Avviso di salvataggio rovinato ----------
+  if (damaged) {
+    $("rescue-text").textContent = damaged.readable
+      ? `⚠️ Il salvataggio era in parte rovinato: ho recuperato ${damaged.kept} carte, ${damaged.lost} non leggibili. L'originale è stato conservato.`
+      : "⚠️ Il salvataggio non è leggibile e il gioco riparte da zero. L'originale è stato conservato: scaricalo, o ripristina una tua copia dallo Zaino.";
+    $("rescue").classList.remove("hidden");
+    $("btn-rescue").addEventListener("click", () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([damaged.raw], { type: "application/json" }));
+      a.download = "scrigno_di_carte_originale.json";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+    $("btn-rescue-ok").addEventListener("click", () => $("rescue").classList.add("hidden"));
+  }
+
+  // ---------- Sezioni del negozio ----------
+  document.querySelectorAll("#shop-tabs button").forEach((tab) => tab.addEventListener("click", () => {
+    document.querySelectorAll("#shop-tabs button").forEach((b) => b.classList.toggle("active", b === tab));
+    ["offer", "market", "store"].forEach((id) => $(id).classList.toggle("hidden", id !== tab.dataset.tab));
+    renderShop(); renderStore(); renderMarket();
+  }));
+
+  // ---------- Riepilogo di oggi ----------
+  function todayTasks() {
+    const game = dailyGame(), ex = state.expedition;
+    const gameNames = { arena: "Arena del giorno", duel: "Duello a tre round", merchant: "Richiesta del mercante", quiz: "Di chi è la storia?" };
+    const wins = Math.max(0, paidLeft());
+    return [
+      { icon: "🎁", label: "Pacchetto gratis", todo: freeAvailable(), state: freeAvailable() ? "da aprire" : "aperto", go: () => showView("packs") },
+      { icon: "🏪", label: "Offerta del negozio", todo: !state.shop.done, state: state.shop.done ? "presa" : "disponibile",
+        go: () => { showView("shop"); document.querySelector('#shop-tabs [data-tab="offer"]').click(); } },
+      { icon: "🎯", label: gameNames[game.type], todo: !game.done, state: !game.done ? "da giocare" : game.won ? "vinto" : "perso", go: "game" },
+      { icon: "🗺️", label: "Spedizione", todo: ex ? ex.day !== today() : state.expeditionDay !== today(),
+        state: ex ? (ex.day !== today() ? "bottino da ritirare" : "in viaggio") : state.expeditionDay === today() ? "fatta" : "da inviare", go: "expedition" },
+      { icon: "🕳️", label: "La Discesa", todo: state.descentDay !== today(), state: state.descentDay !== today() ? "ingresso gratis" : "già usato il gratis", go: "descent" },
+      { icon: "🔲", label: "Tavoliere 3×3", todo: wins > 0, state: wins > 0 ? `${wins} ${wins === 1 ? "premio" : "premi"} da vincere` : "premi finiti", go: "board" }
+    ];
+  }
+
+  function renderToday(root) {
+    const tasks = todayTasks();
+    const left = tasks.filter((t) => t.todo).length;
+    const box = panel(root, `<h3>📅 Oggi</h3><p class="muted">${left ? `Ti ${left === 1 ? "resta 1 cosa" : `restano ${left} cose`} da fare.` : "Hai fatto tutto. A domani!"}</p>`);
+    box.id = "today";
+    tasks.forEach((task) => {
+      const row = actionButton("", "task" + (task.todo ? " todo" : ""), () => {
+        if (typeof task.go === "function") return task.go();
+        const target = document.getElementById("panel-" + task.go);
+        if (target) window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - 70, behavior: "smooth" });
+      });
+      row.innerHTML = `<span>${task.icon} ${task.label}</span><em>${task.todo ? "" : "✓ "}${task.state}</em>`;
+      box.appendChild(row);
+    });
   }
 
   // ---------- Eventi ----------
